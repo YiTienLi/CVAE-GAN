@@ -2,6 +2,14 @@
 
 This research implementation generates future grey matter (GM) and cerebrospinal fluid (CSF) maps from baseline MRI and estimates progression over a specified interval. It includes MRI preprocessing, generator and bridge training, optional bridge adaptation, classifier training and inference.
 
+## Intellectual property and access
+
+All rights reserved.
+
+The technology described in this repository involves patents owned by Taipei Medical University (US 12,144,638 B2 and Taiwan I807972) and exclusively licensed to DeepRad.AI Inc.
+
+Requests for research access should be directed to the corresponding author. Access and use are subject to applicable institutional approvals and licensing agreements. Commercial use requires separate authorization from the relevant rights holders.
+
 ## Run the public example
 
 Use a clean Linux environment with Python 3.12. The example starts with synthetic tissue maps. No clinical files, institutional checkpoints, MATLAB installation or network services are needed after package installation. Run commands from this directory.
