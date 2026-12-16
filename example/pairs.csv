@@ -1,0 +1,6 @@
+Partition,Split_Index,X,Y,AGE_X,AGE_Y,GENDER,APOE,CDR_X,CDR_Y,ICV_X,ICV_Y,RACE
+Training,0,volume00,volume01,60,61,0,0,0,0,1400000,1401000,1
+Training,0,volume02,volume03,63,65,1,1,0,1,1420000,1421000,2
+Validating,0,volume04,volume05,66,69,0,2,0,0,1440000,1441000,3
+Validating,0,volume06,volume07,69,70,1,0,0,1,1460000,1461000,1
+Testing,0,volume08,volume09,72,74,0,1,0,0,1480000,1481000,2

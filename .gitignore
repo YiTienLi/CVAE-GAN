@@ -1,0 +1,26 @@
+# Track only the reviewed source files at repository root.
+*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/Preprocess_nii.m
+!/prepare.py
+!/networks.py
+!/util.py
+!/cvae.py
+!/bridge.py
+!/progression.py
+!/adapt.py
+!/infer.py
+!/metrics.py
+!/smoke.py
+!/synthetic.py
+!/example/
+!/example/pairs.csv
+!/example/volume0[0-9]/
+!/example/volume0[0-9]/vbm_GM.nii.gz
+!/example/volume0[0-9]/vbm_WM.nii.gz
+!/example/volume0[0-9]/vbm_CSF.nii.gz
+!/.github/
+!/.github/workflows/
+!/.github/workflows/smoke.yml
