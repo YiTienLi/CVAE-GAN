@@ -59,7 +59,9 @@ def prepare(manifest, out):
     df = pd.read_csv(manifest, dtype={"Group": str, "X": str, "Y": str})
     if "Group" not in df:
         df["Group"] = np.arange(len(df))
-    df = df[KEYS + FIELDS].copy()
+    if "case" not in df: df["case"] = ["case-%05d" % (i+1) for i in range(len(df))]
+    if df.case.duplicated().any(): raise ValueError("Duplicate case identifiers")
+    df = df[["case"] + KEYS + FIELDS].copy()
     for key in ["X", "Y"]:
         df[key] = df[key].map(lambda p: str((manifest.parent / p).resolve()))
     validate(df)
@@ -67,6 +69,10 @@ def prepare(manifest, out):
     out.mkdir(parents=True, exist_ok=False)
     ref = None
     df["subject"] = pd.factorize(df.Group)[0] + 1
+    df['Row_Index']=df.groupby(['Partition','Split_Index'],sort=False).cumcount()
+    df[['Partition','Split_Index','Row_Index','subject']+FIELDS].to_csv(out/'master_paired_summary.csv',index=False)
+    for ds, q in df.groupby('Partition',sort=False):
+        q[['Split_Index','Row_Index','case']].to_csv(out/(ds.lower()+'_index.csv'),index=False)
     for (ds, index), q in df.groupby(["Partition", "Split_Index"], sort=False):
         split = f"{index:02d}"
         mode = ds.lower()

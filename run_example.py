@@ -1,0 +1,90 @@
+"""Prepare example MRI pairs and generate tables and figures from evaluation data."""
+import argparse, json, subprocess, sys, shutil
+from pathlib import Path
+import numpy as np
+import pandas as pd
+ROOT=Path(__file__).resolve().parent
+
+
+def run(name,*args):
+    subprocess.run([sys.executable,str(ROOT/name),*map(str,args)],check=True,cwd=ROOT)
+
+
+def report(source,out,B):
+    from study_statistics import joined_cases
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    d,clinical,image=joined_cases(source)
+    out.mkdir(parents=True,exist_ok=False)
+    if d.target.nunique()!=2: raise ValueError('Both outcome classes are required')
+    records=[]
+    for model in clinical:
+        p=d[model+'_probability']; y=d.target
+        records.append({'model':model,'Brier':float(((p-y)**2).mean()),'correct':int((d[model+'_prediction']==y).sum()),'pairs':len(d),'participants':d.Group.nunique()})
+    pd.DataFrame(records).to_csv(out/'example_clinical_summary.csv',index=False)
+    metrics=['GM_RMSE','CSF_RMSE','GM_MAE','CSF_MAE']
+    pd.DataFrame([dict(model=m,**{k:float(d[m+'_'+k].mean()) for k in metrics}) for m in image]).to_csv(out/'example_morphometry_summary.csv',index=False)
+    fig,axs=plt.subplots(2,2,figsize=(10,7),constrained_layout=True); x=np.arange(len(d)); width=.8/max(1,len(clinical))
+    for j,m in enumerate(clinical):
+        axs[0,0].bar(x+(j-(len(clinical)-1)/2)*width,d[m+'_probability'],width,label=m)
+        axs[0,1].bar(x+(j-(len(clinical)-1)/2)*width,(d[m+'_probability']-d.target)**2,width,label=m)
+    axs[0,0].scatter(x,d.target,marker='_',c='black',s=140,label='Observed outcome');axs[0,0].set_ylabel('Progression probability');axs[0,1].set_ylabel('Squared probability error')
+    for ax,k in zip(axs[1],metrics[:2]):
+        for j,m in enumerate(image):ax.bar(x+(j-(len(image)-1)/2)*.24,d[m+'_'+k],.24,label=m)
+        ax.set_ylabel(k.replace('_',' '))
+    for ax in axs.ravel():ax.set_xticks(x);ax.set_xticklabels(d.case,rotation=30,ha='right');ax.legend(fontsize=8)
+    fig.savefig(out/'example_predictions.png',dpi=200);plt.close(fig)
+    run('study_statistics.py',source,out/'statistics','--bootstrap',B,'--skip-rolling','--skip-variability')
+    run('export_tables.py',out/'statistics',out/'example_statistics.xlsx')
+    (out/'summary.json').write_text(json.dumps(dict(participants=int(d.Group.nunique()),pairs=len(d),progressive_pairs=int(d.target.sum()),bootstrap=B),indent=2)+'\n')
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--example',type=Path,default=ROOT/'example');p.add_argument('--out',type=Path,required=True);p.add_argument('--mode',choices=['reference','inference','prepare','tables'],default='reference');p.add_argument('--weights-root',type=Path);p.add_argument('--checkpoints',type=Path);p.add_argument('--bootstrap',type=int,default=5000);p.add_argument('--confirm-local-authorized-use',action='store_true');a=p.parse_args()
+    ex=a.example.resolve();out=a.out.resolve()
+    if out.exists():p.error('Use a new output directory')
+    if a.mode=='tables':report(ex/'reference',out,a.bootstrap);return
+    if not (ex/'visits.csv').is_file() or not (ex/'pair_plan.csv').is_file():p.error('Provide the example visit and pair manifests')
+    out.mkdir(parents=True);work=out/'input';work.mkdir();shutil.copyfile(ex/'visits.csv',work/'visits.csv');shutil.copyfile(ex/'pair_plan.csv',work/'pair_plan.csv')
+    # Keep the relative visit paths alongside the generated pair table.
+    for visit in pd.read_csv(ex/'visits.csv').visit:
+        src=ex/visit;dst=work/visit;dst.mkdir(parents=True)
+        for t in ('GM','WM','CSF'):
+            matches=[src/('vbm_'+t+s) for s in ('.nii','.nii.gz') if (src/('vbm_'+t+s)).is_file()]
+            if len(matches)!=1:raise FileNotFoundError(str(src/'vbm_'+t))
+            shutil.copyfile(matches[0],dst/matches[0].name)
+    run('build_pairs.py',work/'visits.csv',work/'pairs.csv','--plan',work/'pair_plan.csv')
+    run('prepare.py',work/'pairs.csv',out/'arrays')
+    # Export observed anatomy in the model grid and a visual QC panel.
+    import nibabel as nib
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    pairs=pd.read_csv(work/'pairs.csv'); qc=out/'observed';qc.mkdir();
+    for r in pairs.itertuples(index=False):
+        fig,axs=plt.subplots(2,3,figsize=(9,5),constrained_layout=True)
+        for i,t in enumerate(('GM','CSF')):
+            maps=[];aff=None
+            for side in ('X','Y'):
+                folder=work/getattr(r,side);paths=list(folder.glob('vbm_'+t+'.nii*'));img=nib.load(str(paths[0]));v=img.get_fdata(dtype=np.float32)/(getattr(r,'ICV_'+side)/1494388.967);maps.append(v);aff=img.affine
+            for j,(v,label) in enumerate(zip([*maps,maps[1]-maps[0]],['Baseline','Follow-up','Change'])):
+                nib.save(nib.Nifti1Image(v,aff),str(qc/(r.case+'_'+t+'_'+label.lower()+'.nii.gz')));ax=axs[i,j];im=v[:,:,v.shape[2]//2].T
+                if j==2:
+                    mx=max(float(np.max(abs(im))),1e-6);ax.imshow(im,origin='lower',cmap='RdBu_r',vmin=-mx,vmax=mx)
+                else:ax.imshow(im,origin='lower',cmap='gray')
+                ax.set_title(t+' '+label);ax.axis('off')
+        fig.savefig(qc/(r.case+'.png'),dpi=150);plt.close(fig)
+    if a.mode=='prepare':return
+    if a.mode=='reference':source=ex/'reference'
+    else:
+        if not a.weights_root or not a.checkpoints or not a.confirm_local_authorized_use:p.error('Inference requires checkpoint configuration and authorized weights')
+        source=out/'evaluation';run('study_eval.py','--arrays',out/'arrays','--weights-root',a.weights_root,'--config',a.checkpoints,'--index',out/'arrays/testing_index.csv','--out',source,'--manifest',work/'pairs.csv','--maps','--confirm-local-authorized-use');run('study_spatial.py',source,out/'spatial','--examples',len(pairs),'--individual-only')
+    expected=set(pairs.case); observed=pd.read_csv(source/'cases.csv');
+    if set(observed.case)!=expected:raise ValueError('Evaluation case identifiers differ from example pairs')
+    joined=pairs.merge(observed,on='case',suffixes=('_pair','_eval'),validate='one_to_one')
+    for k in ('AGE_X','AGE_Y','CDR_X','CDR_Y','ICV_X','ICV_Y'):
+        if not np.allclose(joined[k+'_pair'],joined[k+'_eval'],rtol=0,atol=.5 if k.startswith('ICV') else 1e-4):raise ValueError('Evaluation metadata differs: '+k)
+    report(source,out/'results',a.bootstrap)
+
+if __name__=='__main__':main()

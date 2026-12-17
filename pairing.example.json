@@ -1,0 +1,8 @@
+{
+  "splits": {
+    "Training": 20,
+    "Validating": 20,
+    "Testing": 20
+  },
+  "seed": 42
+}

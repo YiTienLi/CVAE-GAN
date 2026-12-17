@@ -12,7 +12,10 @@ from networks import cdr_to_class, build_generator
 from tensorflow.keras.callbacks import ReduceLROnPlateau, Callback
 from tensorflow.keras import regularizers
 from tensorflow.keras.models import Model
-from tensorflow.keras.optimizers.legacy import Adam
+try:
+    from tensorflow.keras.optimizers.legacy import Adam
+except ImportError:
+    from tensorflow.keras.optimizers import Adam
 from tensorflow.keras import backend as K
 from util import sample_weight_compute, RACE_one_hot_encoding
 

@@ -110,6 +110,8 @@ for k = 1:3
     source = ['smwc' num2str(k) name ext];
     m = MRIread(source);
     MRIwrite(m, ['vbm_' tissues{k} '.nii']);
+    m.vol = m.vol / (volumes.ICV / 1494388.967);
+    MRIwrite(m, ['smwm' tissues{k} '.nii']);
 end
 writetable(struct2table(volumes),'volumes.csv');
 end

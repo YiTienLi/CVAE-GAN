@@ -1,0 +1,3 @@
+visit,Group,Partition,AGE,GENDER,APOE,CDR,ICV,RACE,T1_path,reference_GM,reference_WM,reference_CSF
+visits/sub-001_v01,sub-001,Training,65,1,0,0,1500000,1,C:/authorized/T1_001.nii,,,
+visits/sub-001_v02,sub-001,Training,67,1,0,1,1500000,1,C:/authorized/T1_002.nii,,,

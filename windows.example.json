@@ -1,0 +1,13 @@
+{
+  "selection": "C:/study/selected_cases",
+  "visits_csv": null,
+  "pair_plan": null,
+  "nas_root": "//server/share",
+  "raw_map": null,
+  "work": "C:/study/preprocessed",
+  "transfer_zip": "C:/study/vbm_transfer.zip",
+  "matlab": "auto",
+  "spm": "C:/toolbox/spm12",
+  "freesurfer_matlab": "C:/toolbox/matlab_nifti",
+  "template": "C:/study/assets/TPM1_3.nii"
+}

@@ -59,7 +59,7 @@ def _stateless_noise64_stage1(case_ids, seed0):
     def one(cid):
         return tf.random.stateless_normal((n_latent,), seed=tf.stack([seed0, cid]), dtype=tf.float32)
 
-    return tf.map_fn(one, case_ids, fn_output_signature=tf.float32)
+    return tf.map_fn(one, case_ids, dtype=tf.float32)
 
 
 def _bridge_sample_stage1(source_mu_raw, case_ids, eta, sample_stream):
@@ -195,7 +195,7 @@ def moments(draws):
     return mean, np.sqrt(np.maximum(ss / 7, 0))
 
 
-def maps_for(model, x, c, mode, split, start, adapted=False, need_reference=False):
+def maps_for(model, x, c, mode, split, start, adapted=False, need_reference=False, return_code=False):
     if model in ("M0", "Oracle"):
         return {}
     mu, logvar, _ = encoder_stage1([x, c], training=False)
@@ -203,23 +203,34 @@ def maps_for(model, x, c, mode, split, start, adapted=False, need_reference=Fals
     if model == "M1":
         noise = tf.stack([tf.random.stateless_normal([k, n_latent], [20260923, int(i)]) for i in ids])
         latent = K.repeat(mu, k) + K.exp(K.repeat(logvar, k) / 2) * noise
-        return {"future": decoder_stage1([latent, c, x], training=False).numpy()}
+        result = {"future": decoder_stage1([latent, c, x], training=False).numpy()}
+        if return_code:
+            result["decoder_code"] = tf.reduce_mean(latent, axis=1).numpy()
+        return result
     codes = []
+    deterministic_codes = []
 
     def decode(eta, stream):
         z = _bridge_sample_stage1(mu, tf.constant(ids), eta, stream)
         code = adapter_stage1(_denormalize_mu_stage1(z), training=False)
         if eta:
             codes.append(code.numpy())
+        elif return_code:
+            deterministic_codes.append(code.numpy())
         return decoder_stage1([_repeat_decoder_code(code), c, x], training=False).numpy()
 
     if model == "M2":
-        return {"future": decode(0.0, 0)}
+        result = {"future": decode(0.0, 0)}
+        if return_code:
+            result["decoder_code"] = deterministic_codes[0]
+        return result
     base = 0 if adapted else {"training": 30000, "validating": 50000, "testing": 60000}[mode] + int(split) * 100
     mean, sd = moments(decode(M3_PHASE2_ETA, base + i) for i in range(1, M3_SD_SAMPLES + 1))
     result = {"mean": mean, "sd": sd, "latent_sd": np.sqrt(np.mean(np.var(codes, axis=0, ddof=1), axis=1))}
-    if need_reference:
+    if need_reference or return_code:
         result["reference"] = decode(0.0, 0)
+    if return_code:
+        result["decoder_code"] = deterministic_codes[0]
     return result
 
 

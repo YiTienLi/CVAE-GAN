@@ -151,7 +151,7 @@ def main():
         scale = estimate_scale(a.root, train)
         np.savez(a.out / "scale.npz", scale=scale, route="mean8_sd7")
 
-    @tf.function(reduce_retracing=True)
+    @tf.function(experimental_relax_shapes=True)
     def train_step(images, c, y, sw):
         with tf.GradientTape() as tape:
             prob = model([images, c], training=True)

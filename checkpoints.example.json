@@ -1,0 +1,28 @@
+{
+  "tpm": "/authorized/study/TPM1_3.npy",
+  "models": {
+    "M0": {
+      "predictor": "/authorized/study/M0/predictor.h5",
+      "threshold": null
+    },
+    "M1": {
+      "predictor": "/authorized/study/M1/predictor.h5",
+      "threshold": null
+    },
+    "M2": {
+      "predictor": "/authorized/study/M2/predictor.h5",
+      "threshold": null
+    },
+    "M3": {
+      "predictor": "/authorized/study/M3/predictor.h5",
+      "threshold": null,
+      "scale": "/authorized/study/M3/scale.npz",
+      "route": null
+    },
+    "Oracle": {
+      "predictor": "/authorized/study/Oracle/predictor.h5",
+      "threshold": null
+    }
+  },
+  "M1_generator": "/authorized/study/selected_cvae_generator.h5"
+}

@@ -1,0 +1,7 @@
+case,Partition,Split_Index,Group,X,Y
+case-001,Testing,0,sub-001,visits/visit-001,visits/visit-002
+case-002,Testing,0,sub-002,visits/visit-003,visits/visit-004
+case-003,Testing,0,sub-003,visits/visit-005,visits/visit-006
+case-004,Testing,0,sub-003,visits/visit-007,visits/visit-006
+case-005,Testing,0,sub-004,visits/visit-008,visits/visit-009
+case-006,Testing,0,sub-004,visits/visit-008,visits/visit-010

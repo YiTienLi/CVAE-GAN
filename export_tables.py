@@ -1,0 +1,15 @@
+"""Export aggregate statistical CSV tables to an Excel workbook."""
+import argparse
+from pathlib import Path
+import pandas as pd
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('directory',type=Path);p.add_argument('output',type=Path);a=p.parse_args()
+    tables=sorted(a.directory.glob('*.csv'))
+    if not tables: raise ValueError('No aggregate CSV tables')
+    with pd.ExcelWriter(a.output,engine='openpyxl') as writer:
+        names=[]
+        for i,f in enumerate(tables,1):
+            name=('%02d_'%i+f.stem)[:31];pd.read_csv(f).to_excel(writer,sheet_name=name,index=False);names.append((name,f.name))
+        pd.DataFrame(names,columns=['Worksheet','Source']).to_excel(writer,sheet_name='Contents',index=False)
+if __name__=='__main__':main()

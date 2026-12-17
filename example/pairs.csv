@@ -1,6 +1,7 @@
-Partition,Split_Index,X,Y,AGE_X,AGE_Y,GENDER,APOE,CDR_X,CDR_Y,ICV_X,ICV_Y,RACE
-Training,0,volume00,volume01,60,61,0,0,0,0,1400000,1401000,1
-Training,0,volume02,volume03,63,65,1,1,0,1,1420000,1421000,2
-Validating,0,volume04,volume05,66,69,0,2,0,0,1440000,1441000,3
-Validating,0,volume06,volume07,69,70,1,0,0,1,1460000,1461000,1
-Testing,0,volume08,volume09,72,74,0,1,0,0,1480000,1481000,2
+case,Partition,Split_Index,Group,X,Y,AGE_X,AGE_Y,GENDER,APOE,CDR_X,CDR_Y,ICV_X,ICV_Y,RACE
+case-001,Testing,0,sub-001,visits/visit-001,visits/visit-002,86.0,87.95,1,1,1.0,8.5,1665217.375,1673188.75,1
+case-002,Testing,0,sub-002,visits/visit-003,visits/visit-004,66.59,72.33,0,1,3.5,5.0,1387373.375,1395068.0,1
+case-003,Testing,0,sub-003,visits/visit-005,visits/visit-006,68.53,76.58,1,0,0.0,0.0,1363155.0,1364788.375,1
+case-004,Testing,0,sub-003,visits/visit-007,visits/visit-006,72.27,76.58,1,0,0.0,0.0,1350885.0,1364788.375,1
+case-005,Testing,0,sub-004,visits/visit-008,visits/visit-009,61.24,68.01,0,0,0.0,0.0,1380782.25,1460348.75,1
+case-006,Testing,0,sub-004,visits/visit-008,visits/visit-010,61.24,64.61,0,0,0.0,0.0,1380782.25,1414060.125,1

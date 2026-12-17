@@ -1,0 +1,11 @@
+visit,Group,Partition,AGE,GENDER,APOE,CDR,ICV,RACE
+visits/visit-001,sub-001,Testing,86.0,1.0,1.0,1.0,1665217.375,1.0
+visits/visit-002,sub-001,Testing,87.95,1.0,1.0,8.5,1673188.75,1.0
+visits/visit-003,sub-002,Testing,66.59,0.0,1.0,3.5,1387373.375,1.0
+visits/visit-004,sub-002,Testing,72.33,0.0,1.0,5.0,1395068.0,1.0
+visits/visit-005,sub-003,Testing,68.53,1.0,0.0,0.0,1363155.0,1.0
+visits/visit-006,sub-003,Testing,76.58,1.0,0.0,0.0,1364788.375,1.0
+visits/visit-007,sub-003,Testing,72.27,1.0,0.0,0.0,1350885.0,1.0
+visits/visit-008,sub-004,Testing,61.24,0.0,0.0,0.0,1380782.25,1.0
+visits/visit-009,sub-004,Testing,68.01,0.0,0.0,0.0,1460348.75,1.0
+visits/visit-010,sub-004,Testing,64.61,0.0,0.0,0.0,1414060.125,1.0

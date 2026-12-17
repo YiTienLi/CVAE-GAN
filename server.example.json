@@ -1,0 +1,9 @@
+{
+  "staged": "/study/vbm_transfer.zip",
+  "study_root": "/study/models",
+  "work": "/study/evaluation",
+  "checkpoints": "/study/checkpoints.json",
+  "pairing_rules": "/study/CVAE-GAN/pairing.example.json",
+  "input_convention": "unscaled",
+  "bootstrap": 5000
+}
