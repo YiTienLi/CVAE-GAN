@@ -2,6 +2,10 @@
 
 ## Workflow and installation
 
+<p align="center">
+  <img src="framework.png" width="900">
+</p>
+
 | Stage | Environment | Entry point | Output |
 |---|---|---|---|
 | Clinical matching | Python | `match_clinical.py` | Visit manifest |
