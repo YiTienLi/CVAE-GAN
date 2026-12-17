@@ -1,3 +1,8 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Match each MRI examination to its nearest CDR-SB assessment within three months."""
 import argparse
 from pathlib import Path

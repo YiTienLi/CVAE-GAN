@@ -29,7 +29,6 @@
 !/server.example.json
 !/server_pipeline.py
 !/server_prepare.py
-!/stage_nas_windows.py
 !/study_cross_stage.py
 !/study_eval.py
 !/study_spatial.py
@@ -53,3 +52,9 @@
 !/.github/
 !/.github/workflows/
 !/.github/workflows/review.yml
+
+!/prepare_templates.py
+!/templates/
+!/templates/TPM1_3.nii
+!/templates/Brain_Labels.nii
+!/example_training.py

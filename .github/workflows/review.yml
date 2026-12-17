@@ -13,11 +13,13 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-ci.txt
       - run: python -m pip install -r requirements-ci.txt
+      - run: python prepare_templates.py --out "$RUNNER_TEMP/anatomical_templates"
       - run: python run_example.py --mode reference --out "$RUNNER_TEMP/example_run"
       - uses: actions/upload-artifact@v4
         with:
           name: MRI-example-results
           path: |
+            ${{ runner.temp }}/anatomical_templates/template_metadata.json
             ${{ runner.temp }}/example_run/input/pairs.csv
             ${{ runner.temp }}/example_run/arrays/
             ${{ runner.temp }}/example_run/observed/

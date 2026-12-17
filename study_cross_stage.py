@@ -1,4 +1,9 @@
-"""Reconstructed v4.23 cross-stage tests using empirical influence functions.
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
+"""Cross-stage associations using empirical influence functions.
 
 Latent-to-image: joint standardized partial correlations (pooled model indicator
 or paired changes). Image-to-clinical: the same frozen M2 classifier under both
@@ -55,55 +60,133 @@ def corr(A,B,w,Z=None):
     sw=np.sqrt(W); r=V-z@np.linalg.lstsq(z*sw[:,None],V*sw[:,None],rcond=None)[0]; C=(r*W[:,None]).T@r; sd=np.sqrt(np.maximum(np.diag(C),0)); den=sd[:n,None]*sd[None,n:]; return np.divide(C[:n,n:],den,out=np.full(den.shape,np.nan),where=den>1e-14).ravel()
 
 
-def run(d,mods,B,out,clinical):
-    # Two Phase-1 model conditions, with equal pair weights and common cluster draws.
-    L=np.stack([-d[[m+'_'+k for k in LATENT]].to_numpy() for m in mods]); I=np.stack([d[[m+'_reference_'+k for k in IMAGE]].to_numpy()*SIGN for m in mods]); O=np.stack([d[[m+'_'+k for k in IMAGE]].to_numpy()*SIGN for m in mods])
-    n=len(d); groups=d.Group; mod=np.repeat([0,1],n)[:,None]; base=d[['AGE_X','CDR_X','interval']].to_numpy(); result=[]; components=[]
+def associations(d, mods, B, cohort, clinical):
+    """Estimate pooled fidelity and paired-change vectors using common participant resamples."""
+    L=np.stack([-d[[m+'_'+k for k in LATENT]].to_numpy(float) for m in mods])
+    I=np.stack([d[[m+'_'+k for k in IMAGE]].to_numpy(float)*SIGN for m in mods])
+    n=len(d); groups=d.Group; mod=np.repeat([0,1],n)[:,None]
+    base=d[['AGE_X','CDR_X','interval']].to_numpy(float)
+    result=[]; components=[]; endpoint_rows=[]
     if clinical:
+        if d.target.nunique()!=2: raise ValueError('Clinical associations require both outcome classes')
         inf=[Influence(d.target,d[m+'_fixed_M2_probability'],float(d[m+'_fixed_M2_threshold'].iloc[0])) for m in mods]
+        if not np.allclose(d[mods[0]+'_fixed_M2_threshold'],d[mods[1]+'_fixed_M2_threshold']): raise ValueError('Fixed M2 thresholds differ between image conditions')
+    sets={'primary':[0,1,2,3,4,5],'without_pAUROC':[0,1,3,4,5],'plus_components':[0,1,2,3,4,5,6,7,8],'plus_precision':[0,1,2,3,4,5,6,7,8,9],'replace_summaries':[0,1,2,3,6,7,8,9],'balanced_accuracy_only':[0,1,2,3,4],'discrimination_Brier':[0,1,2,3]}
     for adjustment in ('primary','covariates','log_frequency','midrank','log_ratio'):
-        # Primary v4.23 pooled/paired definitions; sensitivity covariates and rank transforms.
-        vv=[]; names=[]; flags=[]
-        X=L.copy();Y=I.copy();C=O.copy()
+        X=L.copy(); Y=I.copy()
         if adjustment=='midrank':
             from scipy.stats import rankdata
-            for V in (X,Y,C):
+            for V in (X,Y):
                 for j in range(V.shape[-1]): V[:,:,j]=rankdata(V[:,:,j].ravel()).reshape(2,n)
         if adjustment=='log_ratio':
             X=-np.log(np.maximum(-X,1e-12))
-            for V in (Y,C):
-                for j in (0,1,4,5): V[:,:,j]=-np.log(np.maximum(-V[:,:,j],1e-12))
+            for j in (0,1,4,5): Y[:,:,j]=-np.log(np.maximum(-Y[:,:,j],1e-12))
         cov=base if adjustment=='covariates' else np.log(d.groupby('Group').Group.transform('size').to_numpy())[:,None] if adjustment=='log_frequency' else None
         pooled_cov=np.column_stack([mod,np.tile(cov,(2,1))]) if cov is not None else mod
+        links=[('latent_to_image',LATENT,IMAGE)]+([('image_to_clinical',IMAGE,ENDPOINTS[:6])] if clinical else [])
+        vectors={(e,link):[] for e in ('pooled','paired_change') for link,_,_ in links}
+        endpoint_vectors={(k,e):[] for k in sets for e in ('pooled','paired_change')} if clinical and adjustment=='primary' else {}
         for w in bootstrap_weights(groups,B,'pair',20261216):
-            vectors=[]
+            fi=np.stack([f(w) for f in inf]) if clinical else None
             for est in ('pooled','paired_change'):
-                a=X.reshape(2*n,2) if est=='pooled' else X[1]-X[0]; b=Y.reshape(2*n,8) if est=='pooled' else Y[1]-Y[0]; ww=np.tile(w,2) if est=='pooled' else w; Z=pooled_cov if est=='pooled' else cov
-                vectors.append(corr(a,b,ww,Z))
+                pooled=est=='pooled'
+                a=X.reshape(2*n,2) if pooled else X[1]-X[0]
+                b=Y.reshape(2*n,8) if pooled else Y[1]-Y[0]
+                ww=np.tile(w,2) if pooled else w
+                Z=pooled_cov if pooled else cov
+                vectors[(est,'latent_to_image')].append(corr(a,b,ww,Z))
                 if clinical:
-                    fi=np.stack([f(w) for f in inf]); c=C.reshape(2*n,8) if est=='pooled' else C[1]-C[0]; v=fi[:,:,:6].reshape(2*n,6) if est=='pooled' else fi[1,:,:6]-fi[0,:,:6]; vectors.append(corr(c,v,ww,Z))
-            vv.append(vectors)
-        for j,est in enumerate(('pooled','paired_change')):
-            for off,link,aa,bb in [(0,'latent_to_image',LATENT,IMAGE)]+([(1,'image_to_clinical',IMAGE,ENDPOINTS[:6])] if clinical else []):
-                i=j*(2 if clinical else 1)+off; v=np.stack([x[i] for x in vv]); row=dict(contrast=mods[0]+'_to_'+mods[1],adjustment=adjustment,estimand=est,link=link,**joint_test(v)); result.append(row)
-                for k,(f,g) in enumerate((f,g) for f in aa for g in bb):
-                    lo,hi,_,nb=interval(v[1:,k]); components.append({**{x:row[x] for x in ('contrast','adjustment','estimand','link')},'predictor':f,'endpoint':g,'association':v[0,k],'CI_low':lo,'CI_high':hi,'p':pvalue(v[1:,k]),'valid_bootstrap':nb})
-    # Clinical endpoint-set sensitivity on paired-change influence functions.
-    if clinical:
-        sets={'primary':[0,1,2,3,4,5],'without_pAUROC':[0,1,3,4,5],'plus_components':[0,1,2,3,4,5,6,7,8],'plus_precision':[0,1,2,3,4,5,6,7,8,9],'replace_summaries':[0,1,2,3,6,7,8,9],'balanced_accuracy_only':[0,1,2,3,4],'discrimination_Brier':[0,1,2,3]}
-        vals={k:[] for k in sets}
-        for w in bootstrap_weights(groups,B,'pair',20261216):
-            f=inf[1](w)-inf[0](w)
-            for k,idx in sets.items(): vals[k].append(corr(O[1]-O[0],f[:,idx],w))
-        t=pd.DataFrame([dict(endpoint_set=k,**joint_test(np.asarray(v))) for k,v in vals.items()]);t['q']=safe_q(t.p);t.to_csv(out/'cross_stage_endpoint_sensitivity.csv',index=False)
-    r=pd.DataFrame(result);r['q']=r.groupby(['adjustment','estimand']).p.transform(safe_q);r.to_csv(out/'cross_stage_joint.csv',index=False)
-    t=pd.DataFrame(components);t['q']=t.groupby(['adjustment','estimand']).p.transform(safe_q);t.to_csv(out/'cross_stage_components.csv',index=False)
-    q=r[r.adjustment=='primary'];fig,ax=plt.subplots(figsize=(7,4),constrained_layout=True);labels=[f'{z.estimand}\n{z.link}' for z in q.itertuples()];ax.bar(np.arange(len(q)),q['T']);ax.set_xticks(np.arange(len(q)),labels,fontsize=8);ax.set_ylabel('Omnibus T');
+                    v=fi.reshape(2*n,len(ENDPOINTS)) if pooled else fi[1]-fi[0]
+                    vectors[(est,'image_to_clinical')].append(corr(b,v[:,:6],ww,Z))
+                    if adjustment=='primary':
+                        for name,idx in sets.items():
+                            endpoint_vectors[(name,est)].append(corr(b,v[:,idx],ww,Z))
+        common=dict(cohort=cohort,contrast=mods[0]+'_to_'+mods[1],adjustment=adjustment)
+        for est in ('pooled','paired_change'):
+            for link,aa,bb in links:
+                v=np.asarray(vectors[(est,link)])
+                # Each coordinate corresponds to one explicitly defined metric pair.
+                if link=='latent_to_image':
+                    tissue_indices={'GM':[i*8+j for i in range(2) for j in range(4)],'CSF':[i*8+j for i in range(2) for j in range(4,8)]}
+                else:
+                    tissue_indices={'GM':list(range(4*6)),'CSF':list(range(4*6,8*6))}
+                if est=='pooled':
+                    # Tissue-specific fidelity tests plus two joint external links.
+                    scopes=dict(tissue_indices)
+                    if cohort=='External': scopes['Joint']=list(range(v.shape[1]))
+                else:
+                    scopes={'Joint':list(range(v.shape[1]))}
+                for tissue,idx in scopes.items():
+                    result.append(dict(**common,estimand=est,link=link,tissue=tissue,**joint_test(v[:,idx])))
+                if est=='paired_change':
+                    for k,(f,g) in enumerate((f,g) for f in aa for g in bb):
+                        lo,hi,_,nb=interval(v[1:,k])
+                        components.append(dict(**common,estimand=est,link=link,predictor=f,endpoint=g,association=v[0,k],CI_low=lo,CI_high=hi,p=pvalue(v[1:,k]),valid_bootstrap=nb))
+        for (name,est),raw in endpoint_vectors.items():
+            v=np.asarray(raw); nmetrics=len(sets[name])
+            scopes={'GM':list(range(4*nmetrics)),'CSF':list(range(4*nmetrics,8*nmetrics))} if est=='pooled' else {'Joint':list(range(8*nmetrics))}
+            for tissue,idx in scopes.items():
+                endpoint_rows.append(dict(cohort=cohort,endpoint_set=name,estimand=est,tissue=tissue,**joint_test(v[:,idx])))
+    return pd.DataFrame(result),pd.DataFrame(components),pd.DataFrame(endpoint_rows)
+
+
+def family_q(values, planned):
+    """BH adjustment for a defined family; absent or invalid tests contribute no rejection."""
+    v=np.asarray(values,float)
+    if len(v)>planned: raise ValueError('Too many tests in the FDR family')
+    padded=np.concatenate([np.where(np.isfinite(v),v,1.),np.ones(planned-len(v))])
+    q=safe_q(padded)[:len(v)]
+    q[~np.isfinite(v)]=np.nan
+    return q
+
+
+def adjust_families(joint,components,endpoints):
+    joint=joint.copy();components=components.copy();endpoints=endpoints.copy()
+    joint['family_size']=joint.estimand.map({'pooled':8,'paired_change':3})
+    joint['q']=np.nan
+    for (_,est),idx in joint.groupby(['adjustment','estimand']).groups.items():
+        joint.loc[idx,'q']=family_q(joint.loc[idx,'p'],8 if est=='pooled' else 3)
+    components['family_size']=80; components['q']=np.nan
+    for _,idx in components.groupby('adjustment').groups.items():
+        components.loc[idx,'q']=family_q(components.loc[idx,'p'],80)
+    if not endpoints.empty:
+        endpoints['family_size']=7
+        endpoints['q']=endpoints.groupby(['estimand','tissue']).p.transform(lambda x:family_q(x,7))
+    return joint,components,endpoints
+
+
+def export_results(joint,components,endpoints,out):
+    r,t,e=adjust_families(joint,components,endpoints)
+    r.to_csv(out/'cross_stage_joint.csv',index=False)
+    t.to_csv(out/'cross_stage_components.csv',index=False)
+    if not e.empty: e.to_csv(out/'cross_stage_endpoint_sensitivity.csv',index=False)
+    q=r[r.adjustment=='primary']
+    fig,ax=plt.subplots(figsize=(max(8,len(q)*1.15),5),constrained_layout=True)
+    labels=[f'{z.cohort}\\n{z.estimand}\\n{z.link}\\n{z.tissue}' for z in q.itertuples()]
+    ax.bar(np.arange(len(q)),q['T'])
+    ax.set_xticks(np.arange(len(q)),labels,fontsize=7,rotation=35,ha='right');ax.set_ylabel('Omnibus T')
     for i,z in enumerate(q.itertuples()):
         if np.isfinite(z.T):ax.text(i,z.T,f'q={z.q:.3g}',ha='center',va='bottom',fontsize=8)
     fig.savefig(out/'cross_stage_joint.png',dpi=200);plt.close(fig)
+    return r,t,e
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('results',type=Path);p.add_argument('output',type=Path);p.add_argument('--bootstrap',type=int,default=5000);p.add_argument('--adaptation',action='store_true');a=p.parse_args();d,_,_=joined_cases(a.results);a.output.mkdir(parents=True,exist_ok=False);run(d,['M2','M2FT'] if a.adaptation else ['M1','M2'],a.bootstrap,a.output,not a.adaptation)
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('results',type=Path);p.add_argument('output',type=Path)
+    p.add_argument('--bootstrap',type=int,default=5000)
+    p.add_argument('--adaptation',action='store_true',help='Input contains held-out target-cohort results')
+    p.add_argument('--adaptation-results',type=Path,help='Include held-out target-cohort results in the common FDR families')
+    a=p.parse_args()
+    if a.adaptation and a.adaptation_results: p.error('Specify a single target-cohort input')
+    if a.bootstrap<10:p.error('At least ten replicates')
+    d,_,_=joined_cases(a.results)
+    cohort='NIFD' if a.adaptation else 'External'
+    tables=[associations(d,['M2','M2FT'] if a.adaptation else ['M1','M2'],a.bootstrap,cohort,not a.adaptation)]
+    if a.adaptation_results:
+        nd,_,_=joined_cases(a.adaptation_results)
+        tables.append(associations(nd,['M2','M2FT'],a.bootstrap,'NIFD',False))
+    a.output.mkdir(parents=True,exist_ok=False)
+    export_results(*(pd.concat([x[i] for x in tables],ignore_index=True) for i in range(3)),a.output)
+
 if __name__=='__main__':main()

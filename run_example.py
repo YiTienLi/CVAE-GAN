@@ -1,3 +1,8 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Prepare example MRI pairs and generate tables and figures from evaluation data."""
 import argparse, json, subprocess, sys, shutil
 from pathlib import Path

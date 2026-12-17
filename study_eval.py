@@ -1,8 +1,9 @@
-"""Run authorized study checkpoints, export real per-pair maps and analysis tables.
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
-Use the original study array ordering and checkpoint files for study replication.
-Use case_index.csv to preserve the evaluation order for subset inference.
-"""
+"""Evaluate model checkpoints and export per-pair maps and fidelity metrics."""
 import argparse, json, os, hashlib
 from pathlib import Path
 import numpy as np
@@ -40,7 +41,7 @@ def read_index(arrays,mode,index):
     d['source_split']=d.split; d['source_row']=d.row
     if index:
         q=pd.read_csv(index)
-        if 'local_row' in q:  # locally rebuilt subset: all pairs in split 0
+        if 'local_row' in q:
             q['split']=0; q['row']=q.local_row
         else:
             q=q.rename(columns={'Split_Index':'split','Row_Index':'row'}); q['source_split']=q.split; q['source_row']=q.row
@@ -83,7 +84,8 @@ def main():
         if not path.is_file(): raise FileNotFoundError(path)
     out.mkdir(parents=True,exist_ok=False); d.to_csv(out/'cases.csv',index=False)
     if a.maps: (out/'maps').mkdir()
-    # The study code runs one model at a time to limit GPU memory.
+    reference_rows = []
+    # Process models sequentially to limit GPU memory.
     for model in a.models:
         base=model[:-2] if model.endswith('FT') else model; adapted=model.endswith('FT'); clinical=not adapted and not a.phase1_only
         m.tf.keras.backend.clear_session()
@@ -91,7 +93,7 @@ def main():
         m1_components=None
         if model=='M1':
             generator=cfg.get('M1_generator')
-            if not generator or not Path(generator).is_file(): raise ValueError('Set M1_generator to the original validation-selected CVAE-GAN checkpoint')
+            if not generator or not Path(generator).is_file(): raise ValueError('Set M1_generator to the validation-selected CVAE-GAN checkpoint')
             m1_components=m._build_and_load_m1_backbone(generator)[:2]
         if clinical:
             clf=m.build_progression_predictor(m.CHANNELS[base],9,base); clf.load_weights(str(paths[model])); cutoff=0.5 if a.select_thresholds else float(cfg['models'][model]['threshold'])
@@ -127,10 +129,10 @@ def main():
                     ref=m.decoder_stage1([m._repeat_decoder_code(target_code),c,x],training=False).numpy()[0]
                     diff=(maps['decoder_code'][0]-target_code.numpy()[0])/m.MU_COMMON_STD.numpy()
                     lat={**rec,'latent_RMSE':float(np.sqrt(np.mean(diff**2))),'latent_MAE':float(np.mean(abs(diff)))}
-                    # The adapted-decoded reference is used for latent-to-image association;
-                    # direct comparison with observed follow-up is retained separately.
                     latentrows.append(lat)
-                    values=image_metrics(future,yy,masks); values.update({'reference_'+k:v for k,v in image_metrics(future,ref,masks).items()})
+                    values=image_metrics(future,yy,masks)
+                    if model == phase_models[0]:
+                        reference_rows.append({**rec,'model':'ObservedReference',**image_metrics(ref,yy,masks)})
                     if fixed is not None: values['fixed_M2_probability']=float(fixed([np.concatenate([x,future[None]],axis=-1),c],training=False).numpy().ravel()[0]); values['fixed_M2_threshold']=float(cfg['models']['M2']['threshold'])
                     if base=='M3':
                         sd=maps['sd'][0]; values['latent_SD']=float(maps['latent_sd'][0]);
@@ -152,6 +154,7 @@ def main():
                 table['threshold']=cutoff;table['prediction']=(table.probability>=cutoff).astype(int);cfg['models'][model]['threshold']=cutoff
             table.to_csv(out/f'predictions_{model}.csv',index=False)
         if metricrows: pd.DataFrame(metricrows).to_csv(out/f'morphometry_{model}.csv',index=False)
+    if reference_rows: pd.DataFrame(reference_rows).to_csv(out/'morphometry_ObservedReference.csv',index=False)
     if a.select_thresholds: (out/'checkpoints.json').write_text(json.dumps(cfg,indent=2)+'\n')
     (out/'run_info.json').write_text(json.dumps({'models':a.models,'mode':a.mode,'n_pairs':len(d),'n_participants':int(d.Group.nunique()),'threshold_source':'validation' if a.select_thresholds else 'configuration','grid':[128,96,112],'ICV_normalized':True},indent=2)+'\n')
     if a.manifest and a.maps:

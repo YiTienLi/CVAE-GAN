@@ -1,3 +1,8 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Adapt the denoiser on separate target-domain partitions."""
 
 import os
@@ -386,18 +391,11 @@ def per_case(x, y, p, m, sd=None):
     for i, name in enumerate(("GM", "CSF")):
         a, b, c = (x[..., i][m[i]], y[..., i][m[i]], p[..., i][m[i]])
         diff = c - b
-        true = b - a
-        pred = c - a
         out.update(
             {
                 name + "_RMSE": float(np.sqrt(np.mean(diff**2) + 1e-10)),
                 name + "_MAE": float(np.mean(np.abs(diff))),
                 name + "_PCC": corr(b, c),
-                name + "_Change_PCC": corr(true, pred),
-                name + "_Observed_Mean_Change": float(true.mean()),
-                name + "_Predicted_Mean_Change": float(pred.mean()),
-                name + "_Observed_Change_RMS": float(np.sqrt(np.mean(true**2))),
-                name + "_Predicted_Change_RMS": float(np.sqrt(np.mean(pred**2))),
             }
         )
         if sd is not None:

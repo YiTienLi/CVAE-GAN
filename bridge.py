@@ -1,3 +1,8 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Fit the decoder adapter and latent Brownian bridge on frozen encoder and decoder weights."""
 
 import os
@@ -22,7 +27,7 @@ try:
     for _gpu in tf.config.list_physical_devices("GPU"):
         tf.config.experimental.set_memory_growth(_gpu, True)
 except RuntimeError as _gpu_cfg_err:
-    print(f"[WARNING] GPU memory-growth 設定略過: {_gpu_cfg_err}")
+    print(f"[WARNING] GPU memory-growth configuration skipped: {_gpu_cfg_err}")
 from util import sample_weight_compute, RACE_one_hot_encoding
 
 K.clear_session()
@@ -72,7 +77,7 @@ FULLVAL_TOP_K = int(os.environ.get("FULLVAL_TOP_K", "3"))
 MAX_SPLITS = int(os.environ.get("MAX_SPLITS", str(training_data_count)))
 FORCE_REBUILD_COMMON = os.environ.get("FORCE_REBUILD_COMMON", "0") == "1"
 _REBUILT_TRAIN_CACHE = set()
-FAIL_IF_ADAPTER_NOT_BETTER_D0 = os.environ.get("FAIL_IF_ADAPTER_NOT_BETTER_D0", "1") == "1"
+REQUIRE_ADAPTER_IMPROVEMENT = os.environ.get("REQUIRE_ADAPTER_IMPROVEMENT", "1") == "1"
 np.random.seed(TRAIN_RANDOM_SEED)
 tf.random.set_seed(TRAIN_RANDOM_SEED)
 train_rng = tf.random.Generator.from_seed(TRAIN_RANDOM_SEED)
@@ -105,34 +110,6 @@ except Exception as e:
     print(f"[WARNING] GM/CSF diagnostic masks unavailable: {e}")
     GM_MASK = None
     CSF_MASK = None
-BRAIN_LABEL_INFO = {"available": False}
-try:
-    _bl = np.load(filepath + "Brain_Labels.npy")
-    _bl = np.squeeze(_bl)
-    BRAIN_LABEL_INFO = {"available": True, "raw_shape": list(_bl.shape), "dtype": str(_bl.dtype)}
-    if _bl.ndim == 3:
-        _blc = _bl[7:135, 12:108, :112]
-        _unique = np.unique(_blc)
-        BRAIN_LABEL_INFO.update(
-            {
-                "cropped_shape": list(_blc.shape),
-                "n_unique": int(len(_unique)),
-                "unique_preview": [float(x) for x in _unique[:20]],
-                "integer_like": bool(np.allclose(_unique, np.round(_unique))),
-            }
-        )
-    elif _bl.ndim == 4:
-        _blc = _bl[7:135, 12:108, :112, :]
-        BRAIN_LABEL_INFO.update({"cropped_shape": list(_blc.shape), "n_channels": int(_blc.shape[-1])})
-    print(f"[INFO] Brain_Labels diagnostic structure: {BRAIN_LABEL_INFO}")
-    del _bl
-    if "_blc" in locals():
-        del _blc
-    if "_unique" in locals():
-        del _unique
-except Exception as e:
-    BRAIN_LABEL_INFO = {"available": False, "error": str(e)}
-    print(f"[WARNING] Brain_Labels structure could not be inspected: {e}")
 
 
 encoder, decoder, generator = build_generator(rows, columns, heights, channel, n_latent, conditions)
@@ -173,7 +150,6 @@ if not os.path.exists(frozen_gen_copy):
     generator.save_weights(frozen_gen_copy)
 adapter_weights_path = os.path.join(common_root, "model", f"DecoderAdapter_{common_tag}.h5")
 latent_norm_path = os.path.join(common_root, "meta", f"latent_bridge_common_normalization_{common_tag}.npz")
-baseline_csv_path = os.path.join(common_root, "eval", f"BASELINES_FULL_VALIDATION_{common_tag}.csv")
 adapter_eval_csv_path = os.path.join(common_root, "eval", f"ADAPTER_ORACLE_FULL_VALIDATION_{common_tag}.csv")
 start_step = int(os.environ.get("START_STEP", "0"))
 resume_state_path = os.environ.get("RESUME_STATE_PATH", "").strip()
@@ -188,7 +164,7 @@ if resume_state_path:
         raise ValueError(
             f"RESUME_STATE_PATH must belong to this model's own state directory. Expected under: {expected_state_root} | got: {resume_state_path}"
         )
-print("\n========== 正在建立 Global Distribution Sample Weights ==========")
+print("\n========== Computing sample weights ==========")
 len_train, len_val = [], []
 z_all_train_list, z_all_val_list = [], []
 for i in range(training_data_count):
@@ -672,12 +648,11 @@ def evaluate_full_validation_baselines(include_adapter=False):
             mx, lx, _ = encoder([xbt, cb], training=False)
             my, _, _ = encoder([ybt, cb], training=False)
             preds = {
-                "Identity": xbt,
                 "Original_M1": original_m1_fixed_posterior(mx, lx, cb, xbt, ids),
-                "D_zero": zero_latent_decode(cb, xbt),
+                "Zero latent": zero_latent_decode(cb, xbt),
             }
             if include_adapter:
-                preds["Adapter_oracle_muY"] = adapter_oracle_from_mu_y(my, cb, xbt)
+                preds["Observed reference"] = adapter_oracle_from_mu_y(my, cb, xbt)
             for method, pred in preds.items():
                 rm, dr, gm, cs, cr = diagnostic_batch_metrics(xbt, ybt, pred)
                 for j in range(stop - start):
@@ -715,17 +690,6 @@ def summarize_methods(df):
         out.append(rec)
     return pd.DataFrame(out)
 
-
-if os.path.exists(baseline_csv_path) and (not FORCE_REBUILD_COMMON):
-    baseline_summary = pd.read_csv(baseline_csv_path)
-    print(f"[INFO] Loaded existing common baseline summary: {baseline_csv_path}")
-else:
-    print("\n========== Step 0: Full-Validation baseline anchors ==========")
-    _baseline_cases = evaluate_full_validation_baselines(include_adapter=False)
-    baseline_summary = summarize_methods(_baseline_cases)
-    baseline_summary.to_csv(baseline_csv_path, index=False)
-    del _baseline_cases
-print(baseline_summary[["Method", "RMSE", "Delta_RMSE"]].to_string(index=False))
 
 
 def adapter_loss_components(x_b, y_b, mu_y, cond_b):
@@ -795,7 +759,7 @@ if os.path.exists(adapter_weights_path) and (not FORCE_REBUILD_COMMON):
 else:
     train_common_adapter()
 adapter.trainable = False
-print("\n========== Step 1 evaluation: Adapter(mu_Y) oracle reference ==========")
+print("\n========== Step 1 evaluation: observed reference ==========")
 if os.path.exists(adapter_eval_csv_path) and (not FORCE_REBUILD_COMMON):
     adapter_summary = pd.read_csv(adapter_eval_csv_path)
     print(f"[INFO] Loaded existing common Adapter oracle summary: {adapter_eval_csv_path}")
@@ -814,15 +778,15 @@ def _metric(summary_df, method, col="RMSE"):
     return float(vals[0])
 
 
-rmse_d0 = _metric(adapter_summary, "D_zero")
-rmse_oracle = _metric(adapter_summary, "Adapter_oracle_muY")
-if rmse_oracle >= rmse_d0:
-    msg = f"Adapter feasibility gate failed: oracle RMSE {rmse_oracle:.6f} >= D(z=0) RMSE {rmse_d0:.6f}."
-    if FAIL_IF_ADAPTER_NOT_BETTER_D0:
-        raise RuntimeError(msg + " Latent-model training stopped by design.")
+rmse_zero = _metric(adapter_summary, "Zero latent")
+rmse_oracle = _metric(adapter_summary, "Observed reference")
+if rmse_oracle >= rmse_zero:
+    msg = f"Adapter validation: reconstructed reference RMSE {rmse_oracle:.6f} >= zero-latent RMSE {rmse_zero:.6f}."
+    if REQUIRE_ADAPTER_IMPROVEMENT:
+        raise RuntimeError(msg + "")
     print("[WARNING] " + msg)
 else:
-    print(f"[PASS] Adapter oracle beats D(z=0): {rmse_oracle:.6f} < {rmse_d0:.6f}")
+    print(f"[PASS] Adapter improves on zero-latent reconstruction: {rmse_oracle:.6f} < {rmse_zero:.6f}")
 
 
 @tf.function
@@ -1163,7 +1127,6 @@ metadata = {
     "source_endpoint": "normalized_mu_X",
     "target_endpoint": "normalized_mu_Y",
     "test_used_for_selection": False,
-    "brain_labels_info": BRAIN_LABEL_INFO,
 }
 with open(os.path.join(dst, img_folder, "meta", "run_config.json"), "w") as f:
     json.dump(metadata, f, indent=2)
@@ -1317,10 +1280,8 @@ selected_val_summary = {
 summary_path = os.path.join(dst, img_folder, "eval", f"FINAL_METRICS_SUMMARY_{str(global_epoch).zfill(3)}_SELECTED.csv")
 pd.DataFrame([selected_val_summary]).to_csv(summary_path, index=False)
 rmse_m1 = _metric(adapter_summary, "Original_M1")
-rmse_oracle = _metric(adapter_summary, "Adapter_oracle_muY")
+rmse_oracle = _metric(adapter_summary, "Observed reference")
 rmse_full_val = float(selected["RMSE"])
-den = rmse_m1 - rmse_oracle
-recovery_pct = np.nan if abs(den) < 1e-12 else (rmse_m1 - rmse_full_val) / den * 100.0
 final_meta = dict(metadata)
 final_meta.update(
     {
@@ -1333,9 +1294,8 @@ final_meta.update(
         "final_summary_csv": summary_path,
         "latest_resume_state": last_state_path,
         "validation_original_m1_rmse": rmse_m1,
-        "validation_oracle_muY_rmse": rmse_oracle,
+        "validation_observed_reference_rmse": rmse_oracle,
         "validation_full_rmse": rmse_full_val,
-        "oracle_headroom_recovery_percent": None if np.isnan(recovery_pct) else float(recovery_pct),
     }
 )
 with open(os.path.join(dst, img_folder, "meta", "run_result.json"), "w") as f:
@@ -1344,11 +1304,6 @@ print("\n========== Decoder-aligned latent-model training finished ==========")
 print(f"[RESULT] Common Adapter: {adapter_weights_path}")
 print(f"[RESULT] Selected {'denoiser'}: {selected_checkpoint}")
 print(f"[RESULT] Validation Full RMSE: {rmse_full_val:.6f}")
-print(
-    f"[RESULT] Oracle-headroom recovery: {recovery_pct:.1f}%"
-    if np.isfinite(recovery_pct)
-    else "[RESULT] Oracle-headroom recovery: NA"
-)
 print(f"[RESULT] Final summary: {summary_path}")
 if end_step < training_data_count:
     print(f"[RESULT] PARTIAL RUN complete. Resume with START_STEP={end_step} RESUME_STATE_PATH={last_state_path}")

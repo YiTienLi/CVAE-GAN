@@ -1,3 +1,8 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Participant-cluster inference, curves, rolling analyses and sensitivity analyses.
 
 
@@ -102,7 +107,7 @@ def joined_cases(root):
     for p in sorted(root.glob('morphometry_*.csv')):
         q=pd.read_csv(p); m=q.model.iloc[0]; assert not q.case.duplicated().any()
         q=q.drop(columns=['model','Group','interval','target']); q=q.rename(columns={k:m+'_'+k for k in q if k!='case'}); d=d.merge(q,on='case',validate='one_to_one',how='left'); image.append(m)
-    clinical=[m for m in MODELS if m in clinical]; image=[m for m in ['M1','M2','M3','M2FT','M3FT'] if m in image]
+    clinical=[m for m in MODELS if m in clinical]; image=[m for m in ['M1','M2','M3','M2FT','M3FT','ObservedReference'] if m in image]
     if not clinical and not image: raise ValueError('No analysis tables')
     for m in clinical:
         if not d[m+'_probability'].between(0,1).all() or d[m+'_threshold'].nunique()!=1: raise ValueError('Invalid predictions/threshold: '+m)
@@ -122,7 +127,7 @@ def clinical_boot(d,models,B,kind,name):
 
 def morph_boot(d,models,B,kind,name,rolling=False):
     from itertools import islice
-    metrics=['RMSE','MAE','PCC','PSNR'] if rolling else [f'{t}_{k}' for t in TISSUES for k in PHASE1]+PHASE1+['latent_RMSE','latent_MAE']+[f'reference_{t}_{k}' for t in TISSUES for k in PHASE1]
+    metrics=['RMSE','MAE','PCC','PSNR'] if rolling else [f'{t}_{k}' for t in TISSUES for k in PHASE1]+PHASE1+['latent_RMSE','latent_MAE']
     metrics=[k for k in metrics if all(m+'_'+k in d for m in models)]
     arrays=[d[[m+'_'+k for k in metrics]].to_numpy(float) for m in models]
     vv=[(np.where(np.isfinite(a),a,0),np.isfinite(a).astype(float)) for a in arrays]
@@ -157,17 +162,30 @@ def demographic(d,out):
     pd.DataFrame(records).to_csv(out/'Table1_demographics.csv',index=False)
 
 
+def calibration_bins(probability, outcome, weights, n_bins=10):
+    """Weighted equal-frequency bins with intact observations."""
+    p=np.asarray(probability,float); y=np.asarray(outcome,float); w=np.asarray(weights,float)
+    if len(p)==0 or len(p)!=len(y) or len(p)!=len(w) or not np.isfinite(p).all() or not np.isfinite(w).all() or np.any(w<=0): raise ValueError('Invalid calibration data')
+    order=np.argsort(p,kind='mergesort')
+    midpoint=(np.cumsum(w[order])-0.5*w[order])/w.sum()
+    groups=np.minimum((midpoint*n_bins).astype(int),n_bins-1)
+    rows=[]
+    for i in np.unique(groups):
+        ix=order[groups==i]
+        rows.append((int(i+1),np.average(p[ix],weights=w[ix]),np.average(y[ix],weights=w[ix]),float(w[ix].sum()),len(ix)))
+    return rows
+
+
 def curves(d,models,out,kind):
     _,w=weights_for(d.Group,kind); y=d.target.to_numpy(); rows=[]; fig,axs=plt.subplots(2,2,figsize=(9,8),constrained_layout=True); prevalence=np.average(y,weights=w)
     for m in models:
         p=d[m+'_probability'].to_numpy(); col=COLORS[m]; pr,re,_=precision_recall_curve(y,p,sample_weight=w); fpr,tpr,_=roc_curve(y,p,sample_weight=w)
         axs[0,0].plot(re,pr,label=m,color=col); axs[0,1].plot(fpr,tpr,label=m,color=col)
         rows.extend(dict(model=m,curve='PR',x=x,y=v) for x,v in zip(re,pr)); rows.extend(dict(model=m,curve='ROC',x=x,y=v) for x,v in zip(fpr,tpr))
-        order=np.argsort(p,kind='mergesort'); # equal-frequency bins, weighted summaries
-        bins=np.array_split(order,min(10,len(order))); cx=[]; cy=[]
-        for ix in bins:
-            cx.append(np.average(p[ix],weights=w[ix])); cy.append(np.average(y[ix],weights=w[ix]))
-        axs[1,0].plot(cx,cy,'o-',label=m,color=col); rows.extend(dict(model=m,curve='Calibration',x=x,y=v) for x,v in zip(cx,cy))
+        cal=calibration_bins(p,y,w)
+        cx=[z[1] for z in cal]; cy=[z[2] for z in cal]
+        axs[1,0].plot(cx,cy,'o-',label=m,color=col)
+        rows.extend(dict(model=m,curve='Calibration',x=x,y=v,bin=i,bin_weight=bw,bin_pairs=bn) for i,x,v,bw,bn in cal)
         thresholds=np.linspace(0,.5,101); nb=[]
         for t in thresholds:
             pred=p>=t; v=np.sum(w*(pred & (y==1)))/w.sum()-np.sum(w*(pred & (y==0)))/w.sum()*t/(1-t); nb.append(v)
@@ -226,6 +244,7 @@ def rolling(d,models,out,B,clinical):
 
 
 def variability(d,out,B):
+    joint_rows=[]
     for m in ('M3','M3FT'):
         if m+'_latent_SD' not in d: continue
         cols=['interval',m+'_latent_SD',m+'_GM_SD',m+'_CSF_SD',m+'_GM_RMSE',m+'_CSF_RMSE']; q=d[['Group','AGE_X','CDR_X','target']+cols].copy(); rows=[]
@@ -265,19 +284,48 @@ def variability(d,out,B):
             for w in bootstrap_weights(sub.Group,B,kind,20261216):
                 sw=np.sqrt(w); A=Z*sw[:,None]; resid=V-Z@np.linalg.lstsq(A,V*sw[:,None],rcond=None)[0]; C=(resid*w[:,None]).T@resid; den=np.sqrt(C[0,0]*np.diag(C)[1:]); vectors.append(np.divide(C[0,1:],den,out=np.full(2,np.nan),where=den>0))
             joint.append(dict(model=m,weight=kind,**joint_test(np.asarray(vectors))))
-        jt=pd.DataFrame(joint);jt['q']=jt.p; jt.to_csv(out/f'{m}_SD_joint.csv',index=False)
+        joint_rows.extend(dict(**row,link='latent_to_image') for row in joint)
         if m=='M3' and 'M2_probability' in d and d.target.nunique()==2:
             q=d[['Group','target','interval','AGE_X','CDR_X','M2_probability',m+'_GM_SD',m+'_CSF_SD']].dropna(); z=q[[m+'_GM_SD',m+'_CSF_SD']].to_numpy(); sigma=z.std(0)
             if (sigma>0).all() and len(q)>8:
                 z=(z-z.mean(0))/sigma; prob=np.clip(q.M2_probability.to_numpy(),1e-6,1-1e-6); A=np.column_stack([np.ones(len(q)),z,q[['interval','AGE_X','CDR_X']].to_numpy(),np.log(prob/(1-prob))]); y=q.target.to_numpy(); v=[]
                 for w in bootstrap_weights(q.Group,B,'pair',20261216):
                     try:
-                        fit=sm.GLM(y,A,family=sm.families.Binomial(),freq_weights=w).fit(maxiter=100); b=fit.params[1:3]; v.append(b if fit.converged and np.max(abs(b))<30 else [np.nan,np.nan])
+                        keep=w>0
+                        if np.unique(y[keep]).size!=2 or np.linalg.matrix_rank(A[keep]*np.sqrt(w[keep,None]))<A.shape[1]:
+                            v.append([np.nan,np.nan]); continue
+                        fit=sm.GLM(y[keep],A[keep],family=sm.families.Binomial(),freq_weights=w[keep]).fit(maxiter=100)
+                        b=fit.params[1:3]
+                        cov=fit.cov_params()
+                        valid=fit.converged and np.isfinite(fit.params).all() and np.isfinite(cov).all() and np.all(np.diag(cov)>0)
+                        v.append(b if valid else [np.nan,np.nan])
                     except Exception: v.append([np.nan,np.nan])
                 v=np.array(v); rec=[]
                 for i,t in enumerate(TISSUES):
                     lo,hi,_,n=interval(v[1:,i]); rec.append(dict(tissue=t,OR=np.exp(v[0,i]),CI_low=np.exp(lo),CI_high=np.exp(hi),p=pvalue(v[1:,i]),valid_bootstrap=n))
                 r=pd.DataFrame(rec);r['q']=safe_q(r.p);r.to_csv(out/'SD_progression_logistic.csv',index=False)
+                joint_rows.append(dict(model=m,weight='pair',link='image_to_progression',**joint_test(v)))
+            else:
+                joint_rows.append(dict(model=m,weight='pair',link='image_to_progression',**joint_test(np.full((B+1,2),np.nan))))
+    return pd.DataFrame(joint_rows)
+
+
+def write_sd_joint(tables,out):
+    """Adjust joint tests within weighting schemes."""
+    from study_cross_stage import family_q
+    nonempty=[x for x in tables if not x.empty]
+    if not nonempty: return
+    r=pd.concat(nonempty,ignore_index=True)
+    if r.duplicated(['model','weight','link']).any(): raise ValueError('Duplicate SD joint tests')
+    r['family_size']=r.weight.map({'pair':3,'participant':2})
+    r['q']=np.nan
+    for kind,idx in r.groupby('weight').groups.items():
+        r.loc[idx,'q']=family_q(r.loc[idx,'p'],3 if kind=='pair' else 2)
+    r.to_csv(out/'SD_joint_associations.csv',index=False)
+    for m,q in r.groupby('model'):
+        q[q.link=='latent_to_image'].to_csv(out/f'{m}_SD_joint.csv',index=False)
+    q=r[r.link=='image_to_progression']
+    if not q.empty: q.to_csv(out/'SD_progression_joint.csv',index=False)
 
 
 def joint_test(v):
@@ -288,7 +336,7 @@ def joint_test(v):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('results',type=Path); p.add_argument('output',type=Path); p.add_argument('--bootstrap',type=int,default=5000); p.add_argument('--skip-rolling',action='store_true'); p.add_argument('--skip-variability',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('results',type=Path); p.add_argument('output',type=Path); p.add_argument('--bootstrap',type=int,default=5000); p.add_argument('--skip-rolling',action='store_true'); p.add_argument('--skip-variability',action='store_true'); p.add_argument('--adaptation-results',type=Path,help='Held-out target-cohort results for joint SD FDR correction'); a=p.parse_args()
     if a.bootstrap<10: p.error('At least ten replicates')
     d,cl,im=joined_cases(a.results); out=a.output; out.mkdir(parents=True,exist_ok=False); demographic(d,out)
     if cl and d.target.nunique()==2:
@@ -302,9 +350,23 @@ def main():
         curves(d,cl,out,'pair'); curves(d,cl,out,'participant'); confusion(d,cl,out)
         if not a.skip_rolling: rolling(d,[m for m in cl if m in ['M1','M2','M3']],out,a.bootstrap,True)
     if im:
-        model=[m for m in im if m in (['M1','M2','M2FT'] if 'M2FT' in im else ['M1','M2','M3'])]; r,b=morph_boot(d,model,a.bootstrap,'pair','overall');write_comparisons(r,b,out,'Table2_morphometry')
-        if not a.skip_rolling: rolling(d,model,out,a.bootstrap,False)
-        if not a.skip_variability: variability(d,out,a.bootstrap)
+        model=[m for m in im if m in (['M1','M2','M2FT'] if 'M2FT' in im else ['M1','M2','M3'])]
+        if model:
+            r,b=morph_boot(d,model,a.bootstrap,'pair','overall')
+        else:
+            r,b=[],[]
+        if 'ObservedReference' in im:
+            ref,_=morph_boot(d,['ObservedReference'],a.bootstrap,'pair','overall')
+            r+=ref
+        write_comparisons(r,b,out,'Table2_morphometry')
+        if not a.skip_rolling and model: rolling(d,model,out,a.bootstrap,False)
+        if not a.skip_variability:
+            sd_tables=[variability(d,out,a.bootstrap)]
+            if a.adaptation_results:
+                nd,_,_=joined_cases(a.adaptation_results)
+                target_out=out/'target_cohort';target_out.mkdir()
+                sd_tables.append(variability(nd,target_out,a.bootstrap))
+            write_sd_joint(sd_tables,out)
     (out/'analysis_info.json').write_text(json.dumps(dict(bootstrap=a.bootstrap,unit='participant',n_pairs=len(d),n_participants=int(d.Group.nunique()),events=int(d.target.sum())),indent=2)+'\n')
     print('Statistics and figures:',out)
 

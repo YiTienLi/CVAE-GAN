@@ -1,3 +1,8 @@
+% Author: Yi-Tien Li
+% Revised: 2026-12-17
+% https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+% Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 function volumes = Preprocess_nii(t1, template)
 assert(exist('spm','file') > 0 && exist('MRIread','file') > 0 && exist('MRIwrite','file') > 0);
 [ok, t] = fileattrib(t1); assert(ok);

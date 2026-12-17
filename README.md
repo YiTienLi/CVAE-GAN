@@ -26,13 +26,13 @@ See [Data dictionary](DATA_DICTIONARY.md) for metadata, condition vectors, image
 
 ## 1. Clinical variables and MRI preprocessing (Windows)
 
-`match_clinical.py` accepts examinations with `participant,scan_id,scan_date,AGE,GENDER,APOE,RACE,Partition,T1_path` and assessments with `participant,assessment_date,CDR`. Dates use ISO format. It matches the nearest eligible clinical assessment within three months. Alternatively, provide the matched data in the format of `visits.example.csv`. Assign participant-disjoint Training, Validating and Testing partitions. `build_visit_manifest.py --help` describes the input for an existing master table.
+`match_clinical.py` accepts examinations with `participant,scan_id,scan_date,AGE,GENDER,APOE,RACE,Partition,T1_path` and assessments with `participant,assessment_date,CDR`. Dates use ISO format. It matches the nearest eligible clinical assessment within three months. Alternatively, provide the matched data in the format of `visits.example.csv`. Assign participant-disjoint Training, Validating and Testing partitions. For already matched examinations, `python build_visit_manifest.py /study/matched.csv /study/visits.csv` creates the visit manifest from `participant,scan_id,Partition,AGE,GENDER,APOE,CDR,RACE,T1_path`.
 
 ```powershell
 py -3 match_clinical.py C:/study/examinations.csv C:/study/assessments.csv C:/study/visits.csv
 ```
 
-Install MATLAB R2020a, SPM12 including DARTEL, MRIread/MRIwrite and their supporting functions; add the study `TPM1_3.nii` template. Set `matlab`, `spm`, `freesurfer_matlab`, `template`, `visits_csv`, `work` and `transfer_zip` in a copy of `windows.example.json`; set `selection` to null for a new cohort. The visit manifest includes local NIfTI paths. For a single scan, MATLAB accepts `Preprocess_nii(T1_path, template_path)`.
+Install MATLAB R2020a, SPM12 including DARTEL, MRIread/MRIwrite and their supporting functions; use the supplied `templates/TPM1_3.nii`. Set `matlab`, `spm`, `freesurfer_matlab`, `template`, `visits_csv`, `work` and `transfer_zip` in a copy of `windows.example.json`; leave `template` null to use the supplied template. The visit manifest includes local NIfTI paths. For a single scan, MATLAB accepts `Preprocess_nii(T1_path, template_path)`.
 
 ```powershell
 py -3 windows_preprocess.py C:/study/windows.json --stage preflight --confirm-local-authorized-use
@@ -40,11 +40,11 @@ py -3 windows_preprocess.py C:/study/windows.json --stage preprocess --confirm-l
 py -3 windows_preprocess.py C:/study/windows.json --stage export --confirm-local-authorized-use
 ```
 
-The first command records dependencies; the second writes per-examination `vbm_GM.nii`, `vbm_WM.nii`, `vbm_CSF.nii`, `volumes.csv` and MATLAB logs. The third exports the VBM transfer ZIP with `visit_info.csv`. Transfer that ZIP to the server. Study resources are obtained through the access procedures in RIGHTS.md. A source T1 and the study template are required for segmentation and registration.
+The first command records dependencies; the second writes per-examination `vbm_GM.nii`, `vbm_WM.nii`, `vbm_CSF.nii`, `volumes.csv` and MATLAB logs. The third exports the VBM transfer ZIP with `visit_info.csv`. Transfer that ZIP to the server. The supplied three-tissue study template is used for registration; segmentation uses `SPM12/tpm/TPM.nii`. A T1 NIfTI is required.
 
 ## 2. Pair construction and arrays (Linux)
 
-Configure `server.example.json` with `staged` (VBM transfer ZIP), `work` (new output directory), `study_root` and `pairing_rules`. The pairing rules JSON sets partition block counts and random seed. The workflow constructs all eligible longitudinal pairs within each participant, or reconstructs a supplied pair plan. `prepare.py` converts the 1.5-mm VBM maps to the study array axes. The model loader applies ICV normalization and cropping.
+Configure `server.example.json` with `staged` (VBM transfer ZIP), `work` (new output directory), `study_root` and `pairing_rules`. The pairing rules JSON sets partition block counts and random seed. The workflow constructs eligible longitudinal pairs within each participant or uses a supplied pair plan. `prepare.py` converts the 1.5-mm VBM maps to the study array axes. The model loader applies ICV normalization and cropping.
 
 ```bash
 python server_pipeline.py /study/server.json --stage import --confirm-local-authorized-use
@@ -60,9 +60,25 @@ python prepare.py /study/pairs.csv /study/arrays
 
 Outputs include `pairs.csv`, `master_paired_summary.csv`, partition index CSVs, `patient_info_{partition}_{split}.npy`, `current_data/{partition}/patient_img_{partition}_X_{split}.npy` and corresponding `future_data` Y arrays. Pair metadata rows and the X/Y array rows share the same order.
 
+## Anatomical templates
+
+The supplied NIfTI files are `templates/TPM1_3.nii` and `templates/Brain_Labels.nii`. To generate their NumPy representations separately:
+
+```bash
+python prepare_templates.py --out /study/assets
+```
+
+The output contains `TPM1_3.npy` (145 × 121 × 121 × 3), `Brain_Labels.npy` (145 × 121 × 121 × 116 binary one-hot masks), and `template_metadata.json`. The background label has no mask channel. The model loader applies the spatial crop once; each nonempty anatomical mask contributes equally to the regional loss. Third-party resources retain their original terms (see RIGHTS.md).
+
 ## 3. Train Phase 1 and Phase 2
 
-Provide the development arrays and `TPM1_3.npy`, `Brain_Labels.npy`, `brain_age.npy` (fixed auxiliary regressor weights) in an authorized assets directory. `train_study.py` constructs a new training directory and checks disjoint Training and Validating participant groups. Training and validation use both progression classes. Model selection uses development validation results.
+### Auxiliary brain-age regressor
+
+The pretrained brain-age regressor is fixed during CVAE–GAN optimization and contributes the brain-age consistency loss. Its architecture, forward computation and loss are included in `cvae.py`. The required `brain_age.npy` stores the ordered Keras weight arrays for this architecture. Request the corresponding weight file through authorized research access (see [Rights](RIGHTS.md)) and place it in `/study/assets/brain_age.npy`. It is used exclusively in CVAE–GAN training; Phase 2 training and inference do not require the auxiliary regressor.
+
+### Training commands
+
+Provide participant-disjoint development arrays and the authorized auxiliary weight file in `/study/assets`. The training wrapper generates `TPM1_3.npy` and `Brain_Labels.npy` from the supplied NIfTI resources in the training directory. Training and validation use both progression classes. Model selection uses development validation results.
 
 ```bash
 python train_study.py --source-arrays /study/arrays --assets /study/assets --run-root /study/training --stage cvae --confirm-local-authorized-use
@@ -99,24 +115,24 @@ Use `checkpoints.json` produced by training or populate `checkpoints.example.jso
 python study_eval.py --arrays /study/test_arrays --weights-root /study/training --config /study/training/checkpoints.json --index /study/test_arrays/testing_index.csv --manifest /study/test_pairs.csv --out /study/evaluation --maps --confirm-local-authorized-use
 ```
 
-The output contains `cases.csv`, `predictions_<model>.csv`, `morphometry_<model>.csv`, latent metrics, sampling SD and `maps/<case>/*.npz`. For target-cohort evaluation, select `--models M1 M2 M2FT M3FT --phase1-only --adapted <checkpoint>` and supply the held-out target arrays. `--mode validating --select-thresholds` selects classification thresholds on validation data.
+The output contains `cases.csv`, `predictions_<model>.csv`, `morphometry_<model>.csv`, `morphometry_ObservedReference.csv`, latent metrics, sampling SD and `maps/<case>/*.npz`. Observed-reference fidelity compares the decoded adapter-transformed observed follow-up code with the observed follow-up MRI. For target-cohort evaluation, select `--models M1 M2 M2FT M3FT --phase1-only --adapted <checkpoint>` and supply the held-out target arrays. `--mode validating --select-thresholds` selects classification thresholds on validation data.
 
 ## 5. Statistical analyses, figures and tables
 
-Use the complete independent evaluation partition for cohort estimates. Each evaluation table is joined by `case`. The primary comparisons use 5,000 paired participant-cluster bootstrap resamples. The programs write CSV estimates, confidence intervals, paired differences, P and q values, plot coordinates and figures.
+Use the evaluation partition for cohort estimates. Each evaluation table is joined by `case`. The primary comparisons use 5,000 paired participant-cluster bootstrap resamples. The programs write CSV estimates, confidence intervals, paired differences, P and q values, plot coordinates and figures.
 
 ```bash
-python study_statistics.py /study/evaluation /study/statistics --bootstrap 5000
-python study_cross_stage.py /study/evaluation /study/cross_stage --bootstrap 5000
+python study_statistics.py /study/evaluation /study/statistics --bootstrap 5000 --adaptation-results /study/target_evaluation
+python study_cross_stage.py /study/evaluation /study/cross_stage --bootstrap 5000 --adaptation-results /study/target_evaluation
 python study_spatial.py /study/evaluation /study/spatial --voxel-tests
 python export_tables.py /study/statistics /study/statistical_tables.xlsx
 ```
 
-`study_statistics.py` produces demographics, morphometry and clinical metric tables, ROC/PR, calibration and decision curves, confusion matrices, rolling-window and sensitivity analyses, and sampling-variability summaries. `study_cross_stage.py` calculates joint fidelity and paired-change associations; `--adaptation` selects the target-cohort comparison. `study_spatial.py` exports observed and predicted morphometry, change/error/SD maps and group contrasts. `import_evaluation_tables.py --help` describes the schema for importing per-case numerical evaluation tables. The Excel export groups tabular output into worksheets.
+`study_statistics.py` produces demographics, morphometry and clinical metric tables, ROC/PR, calibration and decision curves, confusion matrices, rolling-window and sensitivity analyses, and sampling-variability summaries. `study_cross_stage.py` calculates pooled tissue-specific fidelity and joint paired-change associations using the actual observed follow-up MRI as the morphometric reference. The common FDR families contain eight pooled tests (six tissue-specific tests and two joint external links), three joint paired-change tests and 80 metric-specific paired-change associations. The six clinical endpoints and six alternative endpoint sets are evaluated. `--adaptation-results` combines the external and target-cohort tests in their common families; `--adaptation` selects a target-cohort-only input. For a single-cohort run, omit `--adaptation-results`; unavailable members of a planned FDR family are assigned P = 1 for adjustment only. The SD analyses include the joint GM/CSF logistic test and individual odds ratios; joint tests are adjusted within weighting schemes. Calibration uses ten weighted equal-frequency bins for equal-participant analysis. `study_spatial.py` exports observed and predicted morphometry, change/error/SD maps and group contrasts. `import_evaluation_tables.py --help` describes the schema for importing per-case numerical evaluation tables. The Excel export groups tabular output into worksheets.
 
 ## 6. Run the example
 
-The example contains selected longitudinal examinations from four participants, six pairs, both clinical outcomes, visit-level GM/WM/CSF maps and archived reference evaluation tables. All example identifiers are local to the repository. `pair_plan.csv` specifies the selected pairs. Reference mode reconstructs pairs and arrays, exports observed baseline/follow-up/change NIfTI and figures, then calculates example tables and plots from the reference evaluation CSVs. Inference mode instead calculates predictions and maps using supplied model checkpoints.
+The example contains selected longitudinal examinations from four participants, six pairs, both clinical outcomes, visit-level GM/WM/CSF maps and reference evaluation tables. All example identifiers are local to the repository. `pair_plan.csv` specifies the selected pairs. Reference mode reconstructs pairs and arrays, exports observed baseline/follow-up/change NIfTI and figures, then calculates example tables and plots from the reference evaluation CSVs. Inference mode instead calculates predictions and maps using supplied model checkpoints.
 
 ```bash
 python -m pip install -r requirements-ci.txt
@@ -141,6 +157,24 @@ python run_example.py --mode inference --out ../example_inference --weights-root
 Use `--mode prepare` to generate arrays and observed maps only. To recompute the example statistics from the reference tables alone, use `--mode tables --out ../example_tables`. The four-participant subset illustrates case-level performance; study-level training and validation use the development data, and cohort inference uses the complete independent test sets.
 
 GitHub Actions runs reference mode on CPU. Open **Actions → MRI example analysis → Artifacts → MRI-example-results** to download the arrays, maps, tables and figures from the run.
+
+## 7. Example training
+
+Use the TensorFlow 2.2.0 training environment to train M0 and Oracle from random initialization on the example MRI data and run inference on the example validation partition:
+
+```bash
+python example_training.py --out ../example_training --epochs 1
+```
+
+Two participants are assigned to training and two to validation, with both outcome classes in each partition. Outputs include `partitions.csv`, `pairs.csv`, `arrays/`, `assets/`, `M0/predictor.h5`, `Oracle/predictor.h5`, `validation.json` in each model directory, `checkpoints.json`, and `evaluation/predictions_M0.csv` and `evaluation/predictions_Oracle.csv`. This example uses the validation partition to select the checkpoint and demonstrate inference. 
+
+To prepare the same arrays for Phase 1 and M1–M3 training:
+
+```bash
+python example_training.py --mode prepare --out ../example_development
+```
+
+Use `../example_development/arrays` with the training commands in Section 3. The adapter validation check uses the zero-latent decoder as its reference; set `REQUIRE_ADAPTER_IMPROVEMENT=0` for the small example if the check does not meet the criterion. Supply the authorized `brain_age.npy` through `--assets`. Use `--mode validating` and the corresponding validation index with `study_eval.py` for example inference after training.
 
 ## Rights
 

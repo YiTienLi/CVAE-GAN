@@ -1,19 +1,27 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Run the portable research training implementation on authorized development arrays in a NEW run root.
 Training and validation use participant-disjoint development partitions.
 """
 import argparse,json,os,subprocess,sys
 from pathlib import Path
+from prepare_templates import convert
 ROOT=Path(__file__).resolve().parent
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--source-arrays',type=Path,required=True);p.add_argument('--run-root',type=Path,required=True);p.add_argument('--assets',type=Path);p.add_argument('--stage',choices=['cvae','bridge','progression'],required=True);p.add_argument('--generator-split',type=int);p.add_argument('--generator-epoch',type=int);p.add_argument('--epochs',type=int,default=5);p.add_argument('--confirm-local-authorized-use',action='store_true',required=True);a=p.parse_args(); src=a.source_arrays.resolve(); dst=a.run_root.resolve()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--source-arrays',type=Path,required=True);p.add_argument('--run-root',type=Path,required=True);p.add_argument('--assets',type=Path,help='Directory containing authorized brain_age.npy');p.add_argument('--templates',type=Path,default=ROOT/'templates');p.add_argument('--stage',choices=['cvae','bridge','progression'],required=True);p.add_argument('--generator-split',type=int);p.add_argument('--generator-epoch',type=int);p.add_argument('--epochs',type=int,default=5);p.add_argument('--confirm-local-authorized-use',action='store_true',required=True);a=p.parse_args(); src=a.source_arrays.resolve(); dst=a.run_root.resolve()
     if src==dst or dst==ROOT or ROOT in dst.parents: p.error('Use a new private run root outside source and Git directories')
     os.umask(0o077); os.environ.setdefault('TF_USE_LEGACY_KERAS','1');os.environ.setdefault('TF_FORCE_GPU_ALLOW_GROWTH','true');os.environ['CVAE_ROOT']=str(dst)
     def run(name,*args):subprocess.run([sys.executable,str(ROOT/name),*map(str,args)],cwd=ROOT,check=True)
     if a.stage=='cvae':
         assets=a.assets.resolve() if a.assets else src
+        if not (assets/'brain_age.npy').is_file(): raise FileNotFoundError('Authorized brain_age.npy is required for the fixed brain-age consistency loss')
         dst.mkdir(parents=True,exist_ok=False)
-        for file in [src/'current_data',src/'future_data',assets/'TPM1_3.npy',assets/'Brain_Labels.npy',assets/'brain_age.npy']+sorted(src.glob('patient_info_*.npy')):
+        convert(a.templates,dst)
+        for file in [src/'current_data',src/'future_data',assets/'brain_age.npy']+sorted(src.glob('patient_info_*.npy')):
             if not file.exists(): raise FileNotFoundError(file)
             (dst/file.name).symlink_to(file,target_is_directory=file.is_dir())
     if not dst.is_dir(): raise FileNotFoundError(dst)

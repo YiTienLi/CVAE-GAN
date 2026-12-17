@@ -1,6 +1,10 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Construct longitudinal pairs on the server from visit-level metadata.
-Archive mode preserves approved pair keys; prospective mode enumerates eligible pairs.
-No outcome/performance-based selection is applied in prospective mode.
+Use a specified pair plan or enumerate eligible pairs.
 """
 import argparse, json
 from pathlib import Path
@@ -30,10 +34,10 @@ def pair_record(x,y,case,partition,split):
 
 def rebuild(v,plan):
     validate_visits(v);q=v.set_index('visit',drop=False);result=[]
-    if plan[KEYS].isna().any().any() or plan.case.duplicated().any() or plan.duplicated(['X','Y']).any():raise ValueError('Invalid archived pair plan')
+    if plan[KEYS].isna().any().any() or plan.case.duplicated().any() or plan.duplicated(['X','Y']).any():raise ValueError('Invalid pair plan')
     for r in plan.itertuples(index=False):
         x,y=q.loc[r.X],q.loc[r.Y]
-        if x.Group!=r.Group or y.Group!=r.Group or x.Partition!=r.Partition or y.Partition!=r.Partition or x.AGE>=y.AGE:raise ValueError('Pair plan conflicts with visit data')
+        if x.Group!=r.Group or y.Group!=r.Group or x.Partition!=r.Partition or y.Partition!=r.Partition or x.AGE>=y.AGE or not 0<=x.CDR<4.5:raise ValueError('Pair plan conflicts with visit data')
         result.append(pair_record(x,y,r.case,r.Partition,r.Split_Index))
     return pd.DataFrame(result,columns=KEYS+FIELDS)
 

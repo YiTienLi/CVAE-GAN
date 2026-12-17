@@ -1,3 +1,8 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Train the conditional generative model using spatial and brain-age losses."""
 
 import os
@@ -59,13 +64,18 @@ try:
     template = np.expand_dims(template, axis=0)
     template = tf.cast(template, tf.float32)
     mask = tf.cast(template >= 0.5, tf.float32)
-    label = np.load(filepath + "Brain_Labels.npy")
-    label = np.squeeze(label)
-    if len(label.shape) == 3:
-        label = np.expand_dims(label, axis=-1)
+    label = np.load(filepath + "Brain_Labels.npy", mmap_mode="r")
+    if label.shape != (145, 121, 121, 116):
+        raise ValueError("Brain_Labels.npy must contain 116 binary regional masks; run prepare_templates.py")
     label = label[7:135, 12:108, :112, :]
-    label = np.expand_dims(label, axis=0)
-    label = tf.cast(label, tf.float32)
+    flat_masks = label.reshape(-1, 116)
+    # Store the binary one-hot masks sparsely for memory-efficient regional means.
+    voxel_ids, region_ids = np.nonzero(flat_masks)
+    indices = np.column_stack([region_ids, voxel_ids]).astype(np.int64)
+    region_mask = tf.sparse.reorder(tf.SparseTensor(indices=indices, values=np.ones(len(indices), dtype=np.float32), dense_shape=[116, flat_masks.shape[0]]))
+    region_counts = tf.sparse.reduce_sum(region_mask, axis=1)
+    label = region_mask
+    del flat_masks, voxel_ids, region_ids, indices
     USE_SPATIAL_LOSS = True
 except Exception:
     raise
@@ -229,6 +239,13 @@ class CVAE_GAN_Advanced(tf.keras.Model):
         region_mse = region_sum / region_vol
         return tf.reduce_mean(region_mse, axis=1)
 
+    def calc_regional_loss(self, y_true, y_pred, labels):
+        # Average squared error within each binary anatomical mask, then across regions.
+        error = tf.reshape(tf.reduce_mean(tf.square(y_pred-y_true), axis=-1), [tf.shape(y_true)[0], -1])
+        sums = tf.sparse.sparse_dense_matmul(labels, tf.transpose(error))
+        region_mse = tf.math.divide_no_nan(sums, region_counts[:, None])
+        return tf.math.divide_no_nan(tf.reduce_sum(region_mse, axis=0), tf.reduce_sum(tf.cast(region_counts > 0, tf.float32)))
+
     def train_step(self, data):
         if len(data) == 3:
             x, y, sample_weight = data
@@ -264,7 +281,7 @@ class CVAE_GAN_Advanced(tf.keras.Model):
             kl_batch = -0.5 * tf.reduce_sum(1 + logsigma_b - tf.square(mean_b) - tf.exp(logsigma_b), axis=1)
             kl_clipped = tf.clip_by_value(kl_batch, free_bits, 50.0)
             g_rmse_batch = self.calc_spatial_loss(Y_b, fake_Y, mask) if USE_SPATIAL_LOSS else tf.zeros([batch_sz])
-            r_rmse_batch = self.calc_spatial_loss(Y_b, fake_Y, label) if USE_SPATIAL_LOSS else tf.zeros([batch_sz])
+            r_rmse_batch = self.calc_regional_loss(Y_b, fake_Y, label) if USE_SPATIAL_LOSS else tf.zeros([batch_sz])
             loss_rmse_w = tf.exp(-self.log_var_rmse) * rmse_batch + self.log_var_rmse
             loss_delta_w = tf.exp(-self.log_var_delta) * delta_rmse_batch + self.log_var_delta
             loss_grmse_w = tf.exp(-self.log_var_grmse) * g_rmse_batch + self.log_var_grmse
@@ -373,7 +390,7 @@ class CVAE_GAN_Advanced(tf.keras.Model):
         kl_batch = -0.5 * tf.reduce_sum(1 + logsigma_b - tf.square(mean_b) - tf.exp(logsigma_b), axis=1)
         kl_clipped = tf.clip_by_value(kl_batch, free_bits, 50.0)
         g_rmse_batch = self.calc_spatial_loss(Y_b, fake_Y, mask) if USE_SPATIAL_LOSS else tf.zeros([batch_sz])
-        r_rmse_batch = self.calc_spatial_loss(Y_b, fake_Y, label) if USE_SPATIAL_LOSS else tf.zeros([batch_sz])
+        r_rmse_batch = self.calc_regional_loss(Y_b, fake_Y, label) if USE_SPATIAL_LOSS else tf.zeros([batch_sz])
         loss_rmse_w = tf.exp(-self.log_var_rmse) * rmse_batch + self.log_var_rmse
         loss_delta_w = tf.exp(-self.log_var_delta) * delta_rmse_batch + self.log_var_delta
         loss_grmse_w = tf.exp(-self.log_var_grmse) * g_rmse_batch + self.log_var_grmse
@@ -463,7 +480,7 @@ rows, columns, heights = temp_X.shape[1:4]
 channel = 2
 conditions = 9
 ba_model = None
-print("[INFO] 載入預訓練 Brain Age 模型")
+print("[INFO] Loading fixed brain-age regressor")
 ba_model = build_brain_age_model()
 try:
     loaded_weights = np.load(BRAIN_AGE_WEIGHTS_PATH, allow_pickle=True)
@@ -518,10 +535,10 @@ class SaveSubModels(Callback):
                 f"UncertaintyWeights_{str(global_epoch).zfill(3)}_split{self.split_num}_epoch{epoch:03d}.npy"
             )
             np.save(os.path.join(dst, img_folder, "model/unet", weight_filename), weights_dict_actual)
-            print(f"  [INFO] 動態權重比例已儲存: {weights_dict_actual}")
+            print(f"  [INFO] Loss weights saved: {weights_dict_actual}")
 
 
-print("\n========== 正在建立 Global Distribution Sample Weights ==========")
+print("\n========== Computing sample weights ==========")
 len_train, len_val = [], []
 z_all_train_list, z_all_val_list = [], []
 for i in range(training_data_count):
@@ -634,25 +651,25 @@ fast_val_dataset = (
 total_training_epochs = training_data_count * epochs
 for step_count, train_idx in enumerate(splits_order):
     train_split_str = str(train_idx).zfill(2)
-    print(f"\n>>> 正在處理 Train 分塊: {train_split_str} (進度: {step_count + 1}/{training_data_count})")
+    print(f"\n>>> Training block: {train_split_str} (Progress: {step_count + 1}/{training_data_count})")
     current_batch_size = 6
     if USE_DISCRIMINATOR and step_count >= DISC_START_SPLIT:
         K.set_value(cvae_gan.d_weight, 1.0)
         current_batch_size = 1
-        print("  [INFO] 判別器訓練已啟用 (hinge)")
+        print("  [INFO] Discriminator training enabled (hinge)")
     else:
         K.set_value(cvae_gan.d_weight, 0.0)
-        print("  [INFO] 判別器訓練暫時關閉")
+        print("  [INFO] Discriminator training disabled")
     if USE_BIOLOGICAL_LOSS and step_count >= BIO_START_SPLIT:
         K.set_value(cvae_gan.bio_weight, 1.0)
         current_batch_size = 1
-        print("  [INFO] 生物學損失 (Biological Loss) 已啟用")
+        print("  [INFO] Brain-age consistency enabled")
     else:
         K.set_value(cvae_gan.bio_weight, 0.0)
-        print("  [INFO] 生物學損失暫時關閉 (影像特徵打底階段)")
+        print("  [INFO] Brain-age consistency disabled")
     K.set_value(cvae_gan.g_optimizer.learning_rate, current_lr)
     K.set_value(cvae_gan.d_optimizer.learning_rate, current_lr * 20)
-    print(f"  [INFO] 目前訓練 Batch Size 設定為: {current_batch_size}")
+    print(f"  [INFO] Training batch size: {current_batch_size}")
     X = np.load(filepath + "current_data/training/patient_img_training_X_" + train_split_str + ".npy")
     Y = np.load(filepath + "future_data/training/patient_img_training_Y_" + train_split_str + ".npy")
     z = np.load(filepath + "patient_info_training_" + train_split_str + ".npy")
@@ -702,4 +719,4 @@ for step_count, train_idx in enumerate(splits_order):
         callbacks=[reduce_lr, unified_logger, SaveSubModels(train_split_str), kl_cb],
     )
     current_lr *= LR_DECAY_PER_SPLIT
-    print(f"分塊 {train_split_str} 訓練完成，下一步 LR 將自動衰減為: {current_lr:.2e}")
+    print(f"Block {train_split_str} complete; next learning rate: {current_lr:.2e}")

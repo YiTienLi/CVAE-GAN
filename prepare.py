@@ -1,3 +1,8 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Construct training arrays from explicitly authorized visit pairs."""
 
 import argparse
@@ -25,7 +30,7 @@ def validate(df):
         raise ValueError("Nonfinite metadata")
     if not df.Split_Index.isin(range(21)).all() or ((df.Partition != "Testing") & (df.Split_Index == 20)).any():
         raise ValueError("Invalid split")
-    if not df.RACE.isin([1, 2, 3]).all() or not df.APOE.isin([0, 1, 2]).all():
+    if not df.GENDER.isin([0, 1]).all() or not df.RACE.isin([1, 2, 3]).all() or not df.APOE.isin([0, 1, 2]).all():
         raise ValueError("Invalid categorical code")
     if (df.AGE_Y <= df.AGE_X).any() or (df[["ICV_X", "ICV_Y"]] <= 0).any().any():
         raise ValueError("Invalid interval or ICV")
@@ -58,7 +63,7 @@ def load_visit(folder, ref):
 def prepare(manifest, out):
     df = pd.read_csv(manifest, dtype={"Group": str, "X": str, "Y": str})
     if "Group" not in df:
-        df["Group"] = np.arange(len(df))
+        raise ValueError("Group is required for participant-disjoint analysis")
     if "case" not in df: df["case"] = ["case-%05d" % (i+1) for i in range(len(df))]
     if df.case.duplicated().any(): raise ValueError("Duplicate case identifiers")
     df = df[["case"] + KEYS + FIELDS].copy()

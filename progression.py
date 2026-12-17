@@ -1,3 +1,8 @@
+# Author: Yi-Tien Li
+# Revised: 2026-12-17
+# https://hub.tmu.edu.tw/en/persons/yi-tien-li/
+# Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
+
 """Independent Phase 2 training with a common optimizer and validation protocol."""
 
 import argparse
@@ -29,7 +34,7 @@ def compute_progression_weights(z_array):
 def build_safe_weights(z_all, mode_name, pids):
     pids = np.asarray(pids)
     if len(pids) != len(z_all):
-        raise ValueError(f"{mode_name}: PID 數量 {len(pids)} != data 數量 {len(z_all)}")
+        raise ValueError(f"{mode_name}: PID count {len(pids)} != data count {len(z_all)}")
     uniques, counts = np.unique(pids, return_counts=True)
     pid_weight_dict = {p: 1.0 / c for p, c in zip(uniques, counts)}
     sw_pid = np.array([pid_weight_dict[pid] for pid in pids])
