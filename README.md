@@ -189,6 +189,14 @@ Use `--mode prepare` to generate arrays and observed maps only. To recompute the
 
 GitHub Actions runs reference mode on CPU, automatically on pushes to `main` and when dispatched by a maintainer. It executes template conversion, pair construction, NPY conversion, observed-image export, and statistics/plots from the supplied reference CSVs. It does not train or infer a neural network. Open **Actions → MRI example analysis → latest run → Artifacts → MRI-example-results** to download the actual generated arrays, maps, tables and figures. `execution.json` records the execution mode and prediction source. The separate private-repository workflow **Authorized checkpoint inference** generates new predictions from supplied weights (see [Authorized access](AUTHORIZED_ACCESS.md)).
 
+### Regenerate figures and tables
+
+```bash
+python run_example.py --mode replot --inference-dir ../authorized_inference --out ../authorized_inference_plots
+```
+
+See [Image orientation and plotting instructions](PLOTTING.md) for details.
+
 ## 7. Example training
 
 Use the TensorFlow 2.2.0 training environment to train M0 and Oracle from random initialization on the example MRI data and run inference on the example validation partition:
