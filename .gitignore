@@ -51,10 +51,20 @@
 !/example/reference/*.csv
 !/.github/
 !/.github/workflows/
-!/.github/workflows/review.yml
+!/.github/workflows/example.yml
 
 !/prepare_templates.py
 !/templates/
 !/templates/TPM1_3.nii
 !/templates/Brain_Labels.nii
 !/example_training.py
+!/sampling.py
+!/checkpoint_io.py
+!/authorized_weights.py
+!/fetch_authorized_weights.py
+!/AUTHORIZED_ACCESS.md
+!/.github/workflows/authorized-inference.yml
+
+!/collect_checkpoints.py
+!/checkpoint_layout.example.json
+!/check_checkpoint_models.py

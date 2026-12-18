@@ -1,7 +1,10 @@
 name: MRI example analysis
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   example:
     runs-on: ubuntu-latest
@@ -20,6 +23,7 @@ jobs:
           name: MRI-example-results
           path: |
             ${{ runner.temp }}/anatomical_templates/template_metadata.json
+            ${{ runner.temp }}/example_run/execution.json
             ${{ runner.temp }}/example_run/input/pairs.csv
             ${{ runner.temp }}/example_run/arrays/
             ${{ runner.temp }}/example_run/observed/

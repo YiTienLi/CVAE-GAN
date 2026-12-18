@@ -1,10 +1,10 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
 """Prepare example MRI pairs and generate tables and figures from evaluation data."""
-import argparse, json, subprocess, sys, shutil
+import argparse, json, subprocess, sys, shutil, os
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -29,7 +29,8 @@ def report(source,out,B):
         records.append({'model':model,'Brier':float(((p-y)**2).mean()),'correct':int((d[model+'_prediction']==y).sum()),'pairs':len(d),'participants':d.Group.nunique()})
     pd.DataFrame(records).to_csv(out/'example_clinical_summary.csv',index=False)
     metrics=['GM_RMSE','CSF_RMSE','GM_MAE','CSF_MAE']
-    pd.DataFrame([dict(model=m,**{k:float(d[m+'_'+k].mean()) for k in metrics}) for m in image]).to_csv(out/'example_morphometry_summary.csv',index=False)
+    if image:
+        pd.DataFrame([dict(model=m,**{k:float(d[m+'_'+k].mean()) for k in metrics}) for m in image]).to_csv(out/'example_morphometry_summary.csv',index=False)
     fig,axs=plt.subplots(2,2,figsize=(10,7),constrained_layout=True); x=np.arange(len(d)); width=.8/max(1,len(clinical))
     for j,m in enumerate(clinical):
         axs[0,0].bar(x+(j-(len(clinical)-1)/2)*width,d[m+'_probability'],width,label=m)
@@ -38,7 +39,9 @@ def report(source,out,B):
     for ax,k in zip(axs[1],metrics[:2]):
         for j,m in enumerate(image):ax.bar(x+(j-(len(image)-1)/2)*.24,d[m+'_'+k],.24,label=m)
         ax.set_ylabel(k.replace('_',' '))
-    for ax in axs.ravel():ax.set_xticks(x);ax.set_xticklabels(d.case,rotation=30,ha='right');ax.legend(fontsize=8)
+    for ax in axs.ravel():
+        ax.set_xticks(x);ax.set_xticklabels(d.case,rotation=30,ha='right')
+        if ax.get_legend_handles_labels()[0]: ax.legend(fontsize=8)
     fig.savefig(out/'example_predictions.png',dpi=200);plt.close(fig)
     run('study_statistics.py',source,out/'statistics','--bootstrap',B,'--skip-rolling','--skip-variability')
     run('export_tables.py',out/'statistics',out/'example_statistics.xlsx')
@@ -46,10 +49,13 @@ def report(source,out,B):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--example',type=Path,default=ROOT/'example');p.add_argument('--out',type=Path,required=True);p.add_argument('--mode',choices=['reference','inference','prepare','tables'],default='reference');p.add_argument('--weights-root',type=Path);p.add_argument('--checkpoints',type=Path);p.add_argument('--bootstrap',type=int,default=5000);p.add_argument('--confirm-local-authorized-use',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--example',type=Path,default=ROOT/'example');p.add_argument('--out',type=Path,required=True);p.add_argument('--mode',choices=['reference','inference','prepare','tables'],default='reference');p.add_argument('--weights-root',type=Path);p.add_argument('--checkpoints',type=Path);p.add_argument('--models',nargs='+',choices=['M0','M1','M2','M3','Oracle']);p.add_argument('--samples',type=int);p.add_argument('--allow-sampling-override',action='store_true');p.add_argument('--bootstrap',type=int,default=5000);p.add_argument('--confirm-local-authorized-use',action='store_true');a=p.parse_args()
     ex=a.example.resolve();out=a.out.resolve()
     if out.exists():p.error('Use a new output directory')
-    if a.mode=='tables':report(ex/'reference',out,a.bootstrap);return
+    if a.mode=='tables':
+        report(ex/'reference',out,a.bootstrap)
+        (out/'execution.json').write_text(json.dumps({'mode':'tables','prediction_source':'reference CSV','model_training':False,'model_inference':False,'bootstrap':a.bootstrap,'repository_commit':os.environ.get('GITHUB_SHA')},indent=2)+'\n')
+        return
     if not (ex/'visits.csv').is_file() or not (ex/'pair_plan.csv').is_file():p.error('Provide the example visit and pair manifests')
     out.mkdir(parents=True);work=out/'input';work.mkdir();shutil.copyfile(ex/'visits.csv',work/'visits.csv');shutil.copyfile(ex/'pair_plan.csv',work/'pair_plan.csv')
     # Keep the relative visit paths alongside the generated pair table.
@@ -80,16 +86,33 @@ def main():
                 else:ax.imshow(im,origin='lower',cmap='gray')
                 ax.set_title(t+' '+label);ax.axis('off')
         fig.savefig(qc/(r.case+'.png'),dpi=150);plt.close(fig)
-    if a.mode=='prepare':return
+    if a.mode=='prepare':
+        (out/'execution.json').write_text(json.dumps({'mode':'prepare','model_training':False,'model_inference':False,'repository_commit':os.environ.get('GITHUB_SHA')},indent=2)+'\n')
+        return
     if a.mode=='reference':source=ex/'reference'
     else:
-        if not a.weights_root or not a.checkpoints or not a.confirm_local_authorized_use:p.error('Inference requires checkpoint configuration and authorized weights')
-        source=out/'evaluation';run('study_eval.py','--arrays',out/'arrays','--weights-root',a.weights_root,'--config',a.checkpoints,'--index',out/'arrays/testing_index.csv','--out',source,'--manifest',work/'pairs.csv','--maps','--confirm-local-authorized-use');run('study_spatial.py',source,out/'spatial','--examples',len(pairs),'--individual-only')
+        if not a.checkpoints or not a.confirm_local_authorized_use:p.error('Inference requires checkpoint configuration and authorized weights')
+        from checkpoint_io import load_config
+        config=a.checkpoints.resolve(); weights_root=a.weights_root.resolve() if a.weights_root else config.parent
+        cfg=load_config(config)
+        models=a.models or [m for m in ('M0','M1','M2','M3','Oracle') if m in cfg['models']]
+        if not models:p.error('Specify at least one configured model')
+        source=out/'evaluation'
+        args=['--arrays',out/'arrays','--weights-root',weights_root,'--config',config,'--index',out/'arrays/testing_index.csv','--out',source,'--manifest',work/'pairs.csv','--maps','--models',*models,'--confirm-local-authorized-use']
+        if a.samples is not None: args+=['--samples',a.samples]
+        if a.allow_sampling_override: args+=['--allow-sampling-override']
+        run('study_eval.py',*args)
+        if any(m in ('M1','M2','M3') for m in models):
+            run('study_spatial.py',source,out/'spatial','--examples',len(pairs),'--individual-only')
     expected=set(pairs.case); observed=pd.read_csv(source/'cases.csv');
     if set(observed.case)!=expected:raise ValueError('Evaluation case identifiers differ from example pairs')
     joined=pairs.merge(observed,on='case',suffixes=('_pair','_eval'),validate='one_to_one')
     for k in ('AGE_X','AGE_Y','CDR_X','CDR_Y','ICV_X','ICV_Y'):
         if not np.allclose(joined[k+'_pair'],joined[k+'_eval'],rtol=0,atol=.5 if k.startswith('ICV') else 1e-4):raise ValueError('Evaluation metadata differs: '+k)
     report(source,out/'results',a.bootstrap)
+    provenance={'mode':a.mode,'prediction_source':'reference CSV' if a.mode=='reference' else 'supplied checkpoint inference','model_training':False,'model_inference':a.mode=='inference','bootstrap':a.bootstrap,'repository_commit':os.environ.get('GITHUB_SHA')}
+    if a.mode=='inference':
+        provenance.update(models=models,requested_samples=a.samples,sampling_override=a.allow_sampling_override)
+    (out/'execution.json').write_text(json.dumps(provenance,indent=2)+'\n')
 
 if __name__=='__main__':main()

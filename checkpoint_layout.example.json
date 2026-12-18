@@ -1,0 +1,12 @@
+{
+  "generator_directory": "generator",
+  "bridge_metadata": "Output_model_Diff_ShallowUncond_BridgeCalibratedFinal/meta/run_result.json",
+  "threshold_directories": ["validation"],
+  "models": {
+    "M0": {"directory": "classifiers/M0"},
+    "M1": {"directory": "classifiers/M1"},
+    "M2": {"directory": "classifiers/M2"},
+    "M3": {"directory": "classifiers/M3", "samples": 8},
+    "Oracle": {"directory": "classifiers/Oracle"}
+  }
+}

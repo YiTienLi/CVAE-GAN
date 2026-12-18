@@ -1,0 +1,81 @@
+name: Authorized checkpoint inference
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: 'Model names separated by spaces; blank uses all supplied models'
+        required: false
+        type: string
+        default: ''
+      samples:
+        description: 'M3 draws; blank uses the checkpoint setting'
+        required: false
+        type: string
+        default: ''
+      allow_sampling_override:
+        description: 'Allow a sampling count different from training'
+        type: boolean
+        default: false
+jobs:
+  inference:
+    if: ${{ github.event.repository.private && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: authorized-inference
+    permissions:
+      contents: read
+    container:
+      image: python:3.7.17-bullseye
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      TF_CPP_MIN_LOG_LEVEL: "2"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install inference environment
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Retrieve authorized checkpoints
+        env:
+          AUTHORIZED_WEIGHTS_URL: ${{ secrets.AUTHORIZED_WEIGHTS_URL }}
+          AUTHORIZED_WEIGHTS_SHA256: ${{ secrets.AUTHORIZED_WEIGHTS_SHA256 }}
+        run: python fetch_authorized_weights.py --out "$RUNNER_TEMP/authorized_weights"
+      - name: Run example inference
+        env:
+          SELECT_MODELS: ${{ inputs.models }}
+          SELECT_SAMPLES: ${{ inputs.samples }}
+          ALLOW_OVERRIDE: ${{ inputs.allow_sampling_override }}
+        run: |
+          python - <<'PY'
+          import os, subprocess, sys
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP'])
+          args = [sys.executable, 'run_example.py', '--mode', 'inference', '--checkpoints', str(root/'authorized_weights/checkpoints.json'), '--out', str(root/'authorized_inference'), '--confirm-local-authorized-use']
+          models = os.environ.get('SELECT_MODELS', '').split()
+          if models:
+              args += ['--models'] + models
+          samples = os.environ.get('SELECT_SAMPLES', '').strip()
+          if samples:
+              args += ['--samples', samples]
+          if os.environ.get('ALLOW_OVERRIDE', '').lower() == 'true':
+              args += ['--allow-sampling-override']
+          subprocess.run(args, check=True)
+          PY
+      - name: Upload evaluation results
+        uses: actions/upload-artifact@v4
+        with:
+          name: MRI-inference-results
+          path: |
+            ${{ runner.temp }}/authorized_inference/execution.json
+            ${{ runner.temp }}/authorized_inference/evaluation/*.csv
+            ${{ runner.temp }}/authorized_inference/evaluation/run_info.json
+            ${{ runner.temp }}/authorized_inference/spatial/
+            ${{ runner.temp }}/authorized_inference/results/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove checkpoint bundle
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/authorized_weights"

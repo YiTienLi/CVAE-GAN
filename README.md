@@ -2,10 +2,6 @@
 
 ## Workflow and installation
 
-<p align="center">
-  <img src="framework.png" width="900">
-</p>
-
 | Stage | Environment | Entry point | Output |
 |---|---|---|---|
 | Clinical matching | Python | `match_clinical.py` | Visit manifest |
@@ -78,24 +74,30 @@ The output contains `TPM1_3.npy` (145 × 121 × 121 × 3), `Brain_Labels.npy` (1
 
 ### Auxiliary brain-age regressor
 
-The pretrained brain-age regressor is fixed during CVAE–GAN optimization and contributes the brain-age consistency loss. Its architecture, forward computation and loss are included in `cvae.py`. The required `brain_age.npy` stores the ordered Keras weight arrays for this architecture. Request the corresponding weight file through authorized research access (see [Rights](RIGHTS.md)) and place it in `/study/assets/brain_age.npy`. It is used exclusively in CVAE–GAN training; Phase 2 training and inference do not require the auxiliary regressor.
+Brain-age consistency is optional in the distributed training implementation and is disabled by default. To enable the brain-age consistency objective described in the manuscript, specify `--brain-age-weights /study/assets/brain_age.npy`. The pretrained regressor remains fixed during CVAE–GAN optimization. Its architecture, forward computation and Huber loss are implemented in `cvae.py`. The NPY file contains ordered Keras weight arrays for the specified architecture and is available through authorized research access (see [Rights](RIGHTS.md)). Phase 2 training and inference do not require the regressor.
 
 ### Training commands
 
-Provide participant-disjoint development arrays and the authorized auxiliary weight file in `/study/assets`. The training wrapper generates `TPM1_3.npy` and `Brain_Labels.npy` from the supplied NIfTI resources in the training directory. Training and validation use both progression classes. Model selection uses development validation results.
+Provide participant-disjoint development arrays. The training wrapper generates `TPM1_3.npy` and `Brain_Labels.npy` from the supplied NIfTI resources in the training directory. Training and validation use both progression classes. Model selection uses development validation results.
 
 ```bash
-python train_study.py --source-arrays /study/arrays --assets /study/assets --run-root /study/training --stage cvae --confirm-local-authorized-use
+python train_study.py --source-arrays /study/arrays --run-root /study/training --stage cvae --confirm-local-authorized-use
 ```
 
-This command trains the conditional VAE-GAN and writes generator/discriminator checkpoints and validation losses. Identify the validation-selected generator split and epoch, then set `SPLIT` and `EPOCH` in the shell:
+This command trains the conditional VAE-GAN without the optional brain-age consistency objective and writes generator/discriminator checkpoints and validation losses. To use the manuscript's brain-age consistency objective, start a new training run with the authorized weights:
+
+```bash
+python train_study.py --source-arrays /study/arrays --run-root /study/training_bio --stage cvae --brain-age-weights /study/assets/brain_age.npy --confirm-local-authorized-use
+```
+
+Use `/study/training_bio` for subsequent stages of that run. `cvae_training_settings.json` records the objective and number of epochs. Identify the validation-selected generator split and epoch, then set `SPLIT` and `EPOCH` in the shell:
 
 ```bash
 python train_study.py --source-arrays /study/arrays --run-root /study/training --stage bridge --generator-split "$SPLIT" --generator-epoch "$EPOCH" --confirm-local-authorized-use
-python train_study.py --source-arrays /study/arrays --run-root /study/training --stage progression --epochs 5 --confirm-local-authorized-use
+python train_study.py --source-arrays /study/arrays --run-root /study/training --stage progression --epochs 5 --samples 8 --confirm-local-authorized-use
 ```
 
-`bridge.py` trains the decoder adapter and latent Brownian bridge. `progression.py` trains the classifier for each model independently, writes validation results, selects the checkpoint and maximum-F1 threshold, and stores M3's training-derived SD scale. The progression wrapper writes `/study/training/checkpoints.json`.
+`bridge.py` trains the decoder adapter and latent Brownian bridge. `progression.py` trains the classifier for each model independently, writes validation results, selects the checkpoint and maximum-F1 threshold, and stores M3's training-derived SD scale. The progression wrapper writes `/study/training/checkpoints.json`. M3 uses eight stochastic draws by default, with voxelwise sample SD calculated using N−1 degrees of freedom. Set `--samples N` on `train_study.py --stage progression` or on `progression.py` to change the count (2–99). The training-derived scale, route and count are saved together in `scale.npz` and the checkpoint configuration. Inference uses the recorded training count unless explicitly overridden. A different count for an existing classifier requires `--allow-sampling-override` and is intended for sampling sensitivity analyses; the original training SD scale is retained. For manuscript-method training, enable brain-age consistency and use eight draws.
 
 | Model | Phase 2 image channels |
 |---|---|
@@ -113,13 +115,13 @@ python adapt.py --root /study/training --data /study/target_arrays --run bridge 
 
 ## 4. Inference
 
-Use `checkpoints.json` produced by training or populate `checkpoints.example.json` with authorized trained files, the TPM, M1 generator, validation thresholds and M3 scale (route `mean8_sd7`). Supply the model root, test arrays and partition index. The optional pair manifest provides the NIfTI coordinate reference.
+Use `checkpoints.json` produced by training or populate `checkpoints.example.json` with authorized trained files, the M1 generator, validation thresholds and the M3 training-derived scale (eight-draw route `mean8_sd7`). Paths in the configuration may be absolute or relative to the JSON file. Leave `tpm` as null to use the supplied anatomical NIfTI template. To package existing checkpoints and run inference without training, follow the [authorized access guide](AUTHORIZED_ACCESS.md). Supply the model root, test arrays and partition index. The optional pair manifest provides the NIfTI coordinate reference.
 
 ```bash
 python study_eval.py --arrays /study/test_arrays --weights-root /study/training --config /study/training/checkpoints.json --index /study/test_arrays/testing_index.csv --manifest /study/test_pairs.csv --out /study/evaluation --maps --confirm-local-authorized-use
 ```
 
-The output contains `cases.csv`, `predictions_<model>.csv`, `morphometry_<model>.csv`, `morphometry_ObservedReference.csv`, latent metrics, sampling SD and `maps/<case>/*.npz`. Observed-reference fidelity compares the decoded adapter-transformed observed follow-up code with the observed follow-up MRI. For target-cohort evaluation, select `--models M1 M2 M2FT M3FT --phase1-only --adapted <checkpoint>` and supply the held-out target arrays. `--mode validating --select-thresholds` selects classification thresholds on validation data.
+Select a subset with `--models M0 Oracle` or `--models M1 M2 M3`. The output contains `cases.csv`, `predictions_<model>.csv`, `morphometry_<model>.csv`, `morphometry_ObservedReference.csv`, latent metrics, sampling SD and `maps/<case>/*.npz`. Observed-reference fidelity compares the decoded adapter-transformed observed follow-up code with the observed follow-up MRI. For target-cohort evaluation, select `--models M1 M2 M2FT M3FT --phase1-only --adapted <checkpoint>` and supply the held-out target arrays. `--mode validating --select-thresholds` selects classification thresholds on validation data.
 
 ## 5. Statistical analyses, figures and tables
 
@@ -152,15 +154,25 @@ Expected outputs:
 | `observed` | Per-pair baseline, follow-up and change NIfTI maps and PNG panels |
 | `results` | Clinical/morphometry summary CSVs, `example_predictions.png`, `example_statistics.xlsx`, curve/metric CSVs and figures |
 
-With authorized weights in the training environment:
+With authorized weights in the inference environment (no training or brain-age weights required):
 
 ```bash
 python run_example.py --mode inference --out ../example_inference --weights-root /study/training --checkpoints /study/training/checkpoints.json --confirm-local-authorized-use
 ```
 
+For a portable authorized bundle, extract it outside the repository and pass its `checkpoints.json` (the bundle root is inferred automatically):
+
+```bash
+python authorized_weights.py verify /study/authorized_weights
+python check_checkpoint_models.py /study/authorized_weights --out /study/checkpoint_loading.json
+python run_example.py --mode inference --out ../authorized_inference --checkpoints /study/authorized_weights/checkpoints.json --confirm-local-authorized-use
+```
+
+The program uses the supplied checkpoints to generate new predictions and image maps, calculates example statistics, and writes figures and Excel tables. Add `--models M1 M2 M3` or `--models Oracle` to select available models. The reference evaluation CSVs are not used to calculate predictions in this mode.
+
 Use `--mode prepare` to generate arrays and observed maps only. To recompute the example statistics from the reference tables alone, use `--mode tables --out ../example_tables`. The four-participant subset illustrates case-level performance; study-level training and validation use the development data, and cohort inference uses the complete independent test sets.
 
-GitHub Actions runs reference mode on CPU. Open **Actions → MRI example analysis → Artifacts → MRI-example-results** to download the arrays, maps, tables and figures from the run.
+GitHub Actions runs reference mode on CPU, automatically on pushes to `main` and when dispatched by a maintainer. It executes template conversion, pair construction, NPY conversion, observed-image export, and statistics/plots from the supplied reference CSVs. It does not train or infer a neural network. Open **Actions → MRI example analysis → latest run → Artifacts → MRI-example-results** to download the actual generated arrays, maps, tables and figures. `execution.json` records the execution mode and prediction source. The separate private-repository workflow **Authorized checkpoint inference** generates new predictions from supplied weights (see [Authorized access](AUTHORIZED_ACCESS.md)).
 
 ## 7. Example training
 
@@ -178,8 +190,28 @@ To prepare the same arrays for Phase 1 and M1–M3 training:
 python example_training.py --mode prepare --out ../example_development
 ```
 
-Use `../example_development/arrays` with the training commands in Section 3. The adapter validation check uses the zero-latent decoder as its reference; set `REQUIRE_ADAPTER_IMPROVEMENT=0` for the small example if the check does not meet the criterion. Supply the authorized `brain_age.npy` through `--assets`. Use `--mode validating` and the corresponding validation index with `study_eval.py` for example inference after training.
+Use `../example_development/arrays` with the training commands in Section 3. The adapter validation check uses the zero-latent decoder as its reference; set `REQUIRE_ADAPTER_IMPROVEMENT=0` for the small example if the check does not meet the criterion. Brain-age consistency is disabled by default; use `--brain-age-weights` to enable it. Use `--mode validating` and the corresponding validation index with `study_eval.py` for example inference after training.
+
+## 8. Configurable options and checkpoint preparation
+
+| Option | Program | Default | Usage |
+|---|---|---|---|
+| `--brain-age-weights PATH` | `train_study.py --stage cvae`, `cvae.py` | Disabled | Load the fixed brain-age regressor and enable its consistency loss |
+| `--samples N` | `train_study.py --stage progression`, `progression.py` | 8 | Train M3 using N stochastic draws (2–99) |
+| `--samples N` | `study_eval.py`, `run_example.py --mode inference` | Checkpoint count or 8 | Set the inference sampling count |
+| `--allow-sampling-override` | `study_eval.py`, `run_example.py --mode inference` | False | Evaluate a different sampling count with the training SD scale retained |
+| `--models M0 M1 M2 M3 Oracle` | `run_example.py --mode inference`, `study_eval.py` | Supplied models / all five | Evaluate the specified subset |
+| `--bootstrap N` | `run_example.py`, `study_statistics.py`, `study_cross_stage.py` | 5000 | Set bootstrap replicates |
+| `--epochs N` | `train_study.py`, `cvae.py`, `progression.py` | 5 | Set CVAE or classifier epochs |
+
+The study protocol uses eight draws and enables brain-age consistency during CVAE–GAN training. All commands accept `--help` where provided. For example, to evaluate only M2 and M3 using 16 draws for M3:
+
+```bash
+python run_example.py --mode inference --checkpoints /study/authorized_weights/checkpoints.json --out /study/inference16 --models M2 M3 --samples 16 --allow-sampling-override --confirm-local-authorized-use
+```
+
+Existing weight files may have arbitrary original filenames. Copy `checkpoint_layout.example.json`, specify the corresponding model directories, and run `collect_checkpoints.py` to list candidate weights and validation thresholds. Confirm the generated configuration, then run `authorized_weights.py make` to create a portable bundle. `check_checkpoint_models.py` validates network tensor loading. Complete instructions for file names, required dependencies, local execution and private GitHub-hosted inference are in [AUTHORIZED_ACCESS.md](AUTHORIZED_ACCESS.md). No model files need to be committed to the repository.
 
 ## Rights
 
-See [RIGHTS.md](RIGHTS.md) and [LICENSE_NOTICE.txt](LICENSE_NOTICE.txt). Model checkpoints and other controlled research assets are available under the applicable access procedures.
+The repository provides the implementation from MRI preprocessing, clinical pairing and array preparation to model training, inference, statistical analysis, figures and tables. Researchers may train models on their own authorized datasets and generate their own checkpoints under the applicable research-use terms. The study-trained model weights and the auxiliary brain-age weights are not distributed in the public repository due to institutional intellectual-property and licensing obligations. Requests for authorized research access should be directed to the corresponding author. The [authorized access guide](AUTHORIZED_ACCESS.md) describes checkpoint-based execution locally and through the authorized private-repository GitHub Actions workflow. See [RIGHTS.md](RIGHTS.md) and [LICENSE_NOTICE.txt](LICENSE_NOTICE.txt).

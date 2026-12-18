@@ -1,5 +1,5 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
@@ -15,6 +15,9 @@ def main():
     with pd.ExcelWriter(a.output,engine='openpyxl') as writer:
         names=[]
         for i,f in enumerate(tables,1):
-            name=('%02d_'%i+f.stem)[:31];pd.read_csv(f).to_excel(writer,sheet_name=name,index=False);names.append((name,f.name))
+            name=('%02d_'%i+f.stem)[:31]
+            try: frame=pd.read_csv(f)
+            except pd.errors.EmptyDataError: continue
+            frame.to_excel(writer,sheet_name=name,index=False);names.append((name,f.name))
         pd.DataFrame(names,columns=['Worksheet','Source']).to_excel(writer,sheet_name='Contents',index=False)
 if __name__=='__main__':main()

@@ -1,28 +1,29 @@
 {
-  "tpm": "/authorized/study/TPM1_3.npy",
+  "tpm": null,
   "models": {
     "M0": {
-      "predictor": "/authorized/study/M0/predictor.h5",
+      "predictor": "weights/M0/predictor.h5",
       "threshold": null
     },
     "M1": {
-      "predictor": "/authorized/study/M1/predictor.h5",
+      "predictor": "weights/M1/predictor.h5",
       "threshold": null
     },
     "M2": {
-      "predictor": "/authorized/study/M2/predictor.h5",
+      "predictor": "weights/M2/predictor.h5",
       "threshold": null
     },
     "M3": {
-      "predictor": "/authorized/study/M3/predictor.h5",
+      "predictor": "weights/M3/predictor.h5",
       "threshold": null,
-      "scale": "/authorized/study/M3/scale.npz",
-      "route": null
+      "scale": "weights/M3/scale.npz",
+      "route": "mean8_sd7",
+      "samples": 8
     },
     "Oracle": {
-      "predictor": "/authorized/study/Oracle/predictor.h5",
+      "predictor": "weights/Oracle/predictor.h5",
       "threshold": null
     }
   },
-  "M1_generator": "/authorized/study/selected_cvae_generator.h5"
+  "M1_generator": "weights/M1_generator.h5"
 }

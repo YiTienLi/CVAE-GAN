@@ -1,5 +1,5 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
@@ -14,6 +14,7 @@ import infer as imaging
 from infer import tf, cdr_to_class
 from networks import build_progression_predictor
 from util import sample_weight_compute
+from sampling import DEFAULT_SAMPLES, check_samples, route
 
 global_epoch = 1
 PAIRWISE_RANK_TARGET_RATIO = 0.05
@@ -133,7 +134,9 @@ def main():
     p.add_argument("--batch", type=int, default=2)
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--samples", type=int, default=DEFAULT_SAMPLES)
     a = p.parse_args()
+    imaging.M3_SD_SAMPLES = check_samples(a.samples)
     if min(a.epochs, a.patience, a.batch, a.lr) <= 0 or a.batch < 2:
         p.error("Use positive parameters and batch >= 2")
     train, z = read_partition(a.root, "training")
@@ -154,7 +157,7 @@ def main():
     scale = None
     if a.model == "M3":
         scale = estimate_scale(a.root, train)
-        np.savez(a.out / "scale.npz", scale=scale, route="mean8_sd7")
+        np.savez(a.out / "scale.npz", scale=scale, route=route(a.samples), samples=a.samples)
 
     @tf.function(experimental_relax_shapes=True)
     def train_step(images, c, y, sw):
@@ -198,7 +201,7 @@ def main():
             model.save_weights(str(a.out / "predictor.h5"))
             (a.out / "threshold.txt").write_text(str(threshold))
             (a.out / "selected.json").write_text(
-                json.dumps(dict(model=a.model, protocol="mean8_sd7", **record), indent=2)
+                json.dumps(dict(model=a.model, protocol=route(a.samples) if a.model=="M3" else a.model, samples=a.samples if a.model=="M3" else None, **record), indent=2)
             )
         else:
             stale += 1

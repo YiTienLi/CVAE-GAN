@@ -1,5 +1,5 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
@@ -22,6 +22,8 @@ def main():
             args=['--arrays',work/f'{n}_arrays','--weights-root',cfg['study_root'],'--config',cfg['checkpoints'],'--manifest',work/n/'pairs.csv','--out',work/f'{n}_evaluation','--maps','--confirm-local-authorized-use']
             if (work/f'{n}_arrays'/'testing_index.csv').is_file():args+=['--index',work/f'{n}_arrays'/'testing_index.csv']
             else:raise ValueError('No Testing partition; use train_study.py for development arrays')
+            if cfg.get('samples') is not None:args+=['--samples',cfg['samples']]
+            if cfg.get('allow_sampling_override',False):args+=['--allow-sampling-override']
             run('study_eval.py',*args)
     if a.stage=='report':
         for n in variants:

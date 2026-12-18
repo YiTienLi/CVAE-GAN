@@ -4,4 +4,4 @@ All rights reserved. The research involves US patent 12,144,638 B2 and Taiwan pa
 
 SPM12 is distributed by the Wellcome Centre for Human Neuroimaging (https://www.fil.ion.ucl.ac.uk/spm/software/spm12/). The supplied study TPM and AAL anatomical label map retain the terms of their respective source resources. AAL: Tzourio-Mazoyer et al., NeuroImage 15, 273–289 (2002).
 
-The fixed auxiliary brain-age regressor and study checkpoints are distributed through authorized research access. Contact the corresponding author for the exact weight version required for training and inference.
+The fixed auxiliary brain-age regressor and study-trained checkpoints are excluded from the public repository under the applicable intellectual-property and licensing arrangements. Contact the corresponding author for authorized research access to the required weight versions. Users may train their own checkpoints on authorized data under the applicable research-use terms.

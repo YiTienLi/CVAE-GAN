@@ -1,5 +1,5 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
@@ -26,13 +26,14 @@ from networks import (
 from tensorflow.keras import backend as K
 from sklearn.metrics import precision_recall_curve
 from util import RACE_one_hot_encoding
+from sampling import DEFAULT_SAMPLES, moments, scale_info, resolve_samples
 
 k = 100
 n_latent = 64
 ICV_standard = 1494388.967
 M3_PHASE2_SEED = 20261012
 M3_PHASE2_ETA = 1.0
-M3_SD_SAMPLES = 8
+M3_SD_SAMPLES = DEFAULT_SAMPLES
 CHANNELS = {"M0": 2, "M1": 4, "M2": 4, "M3": 6, "Oracle": 4}
 
 
@@ -185,21 +186,6 @@ def initialize(root, model, generator=None, adapted=None):
     BRIDGE_VAR_T = tf.constant(2 * (grid - grid**2) * float(meta["bridge_max_var"]), tf.float32)
 
 
-def moments(draws):
-    mean = None
-    for count, value in enumerate(draws, 1):
-        if mean is None:
-            mean = value.copy()
-            ss = np.zeros_like(mean)
-        else:
-            delta = value - mean
-            mean += delta / count
-            ss += delta * (value - mean)
-    if mean is None or count != 8:
-        raise ValueError("M3 requires eight draws")
-    return mean, np.sqrt(np.maximum(ss / 7, 0))
-
-
 def maps_for(model, x, c, mode, split, start, adapted=False, need_reference=False, return_code=False):
     if model in ("M0", "Oracle"):
         return {}
@@ -230,7 +216,7 @@ def maps_for(model, x, c, mode, split, start, adapted=False, need_reference=Fals
             result["decoder_code"] = deterministic_codes[0]
         return result
     base = 0 if adapted else {"training": 30000, "validating": 50000, "testing": 60000}[mode] + int(split) * 100
-    mean, sd = moments(decode(M3_PHASE2_ETA, base + i) for i in range(1, M3_SD_SAMPLES + 1))
+    mean, sd = moments((decode(M3_PHASE2_ETA, base + i) for i in range(1, M3_SD_SAMPLES + 1)), M3_SD_SAMPLES)
     result = {"mean": mean, "sd": sd, "latent_sd": np.sqrt(np.mean(np.var(codes, axis=0, ddof=1), axis=1))}
     if need_reference or return_code:
         result["reference"] = decode(0.0, 0)
@@ -293,12 +279,15 @@ def batches(root, model, mode, i, batch=2, adapted=False, need_reference=False):
 
 
 def main():
+    global M3_SD_SAMPLES
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
     p.add_argument("model", choices=CHANNELS)
     p.add_argument("--generator")
     p.add_argument("--predictor", type=Path)
     p.add_argument("--scale", type=Path)
+    p.add_argument("--samples", type=int, help="M3 stochastic draws (default: 8 or training metadata)")
+    p.add_argument("--allow-sampling-override", action="store_true")
     p.add_argument("--adapted")
     p.add_argument("--maps", action="store_true")
     p.add_argument("--out", type=Path, required=True)
@@ -318,18 +307,18 @@ def main():
         p.error("Use a fixed cutoff for evaluation")
     initialize(args.root, args.model, args.generator, args.adapted)
     scale = None
+    trained_samples = None
     if args.predictor:
         classifier = build_progression_predictor(CHANNELS[args.model], 9, args.model)
         classifier.load_weights(str(args.predictor))
         if args.model == "M3":
             if not args.scale:
                 p.error("Supply --scale from M3 training")
-            with np.load(args.scale) as data:
-                if str(data["route"]) != "mean8_sd7":
-                    raise ValueError("Expected mean8_sd7 scale")
-                scale = data["scale"]
+            scale, trained_samples = scale_info(args.scale)
+    M3_SD_SAMPLES = resolve_samples(args.samples, trained_samples, args.allow_sampling_override)
     mode = "validating" if args.validation else "testing"
     args.out.mkdir(parents=True, exist_ok=False)
+    (args.out / "run_info.json").write_text(json.dumps(dict(model=args.model, M3_samples=M3_SD_SAMPLES if args.model=="M3" else None, M3_training_samples=trained_samples), indent=2)+"\n")
     results = []
     for i in args.split:
         for j, x, c, target, maps, observed in batches(args.root, args.model, mode, i, adapted=bool(args.adapted)):

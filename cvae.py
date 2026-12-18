@@ -1,11 +1,12 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
-"""Train the conditional generative model using spatial and brain-age losses."""
+"""Train the conditional generative model with optional brain-age consistency."""
 
 import os
+import argparse
 
 import gc
 import glob
@@ -26,7 +27,12 @@ from util import sample_weight_compute, RACE_one_hot_encoding
 
 K.clear_session()
 run_mode = "CVAE"
-USE_BIOLOGICAL_LOSS = True
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--brain-age-weights", help="Authorized pretrained brain-age NPY weights; enables biological loss")
+parser.add_argument("--epochs", type=int, default=5)
+args = parser.parse_args()
+if args.epochs < 1: parser.error("Epochs must be positive")
+USE_BIOLOGICAL_LOSS = args.brain_age_weights is not None
 USE_DISCRIMINATOR = True
 DISC_START_SPLIT = 0
 BIO_START_SPLIT = 0
@@ -37,13 +43,15 @@ print(f"[INFO] Model mode: {run_mode}")
 filepath = os.path.join(os.environ["CVAE_ROOT"], "")
 dst = os.path.join(os.environ["CVAE_ROOT"], "")
 log_file = filepath
-BRAIN_AGE_WEIGHTS_PATH = os.path.join(filepath, "brain_age.npy")
+BRAIN_AGE_WEIGHTS_PATH = os.path.abspath(args.brain_age_weights) if USE_BIOLOGICAL_LOSS else None
+if USE_BIOLOGICAL_LOSS and not os.path.isfile(BRAIN_AGE_WEIGHTS_PATH):
+    raise FileNotFoundError(BRAIN_AGE_WEIGHTS_PATH)
 global_epoch = "1"
 training_data_count = int(os.environ.get("N_SPLITS", "20"))
 ICV_standard = 1494388.967
 n_latent = 64
 k = 100
-epochs = 5
+epochs = args.epochs
 initial_learning_rate = 0.0001
 log2pi = tf.math.log(2 * np.pi)
 model_name = "GlobalEpoch_" + str(global_epoch).zfill(3) + "_"
@@ -194,7 +202,7 @@ class CVAE_GAN_Advanced(tf.keras.Model):
         self.log_var_delta = tf.Variable(-1.6094, trainable=True, dtype=tf.float32, name="log_var_delta")
         self.log_var_grmse = tf.Variable(0.0, trainable=True, dtype=tf.float32, name="log_var_grmse")
         self.log_var_rrmse = tf.Variable(0.0, trainable=True, dtype=tf.float32, name="log_var_rrmse")
-        self.log_var_bio = tf.Variable(0.6931, trainable=True, dtype=tf.float32, name="log_var_bio")
+        self.log_var_bio = tf.Variable(0.6931, trainable=True, dtype=tf.float32, name="log_var_bio") if ba_model is not None else None
 
     def compile(self, g_optimizer, d_optimizer, **kwargs):
         super().compile(**kwargs)
@@ -220,10 +228,11 @@ class CVAE_GAN_Advanced(tf.keras.Model):
             self.grmse_tracker,
             self.rrmse_tracker,
             self.kl_tracker,
-            self.bio_tracker,
             self.fmap_tracker,
             self.delta_rmse_tracker,
         ]
+        if self.ba_model is not None:
+            base_metrics.append(self.bio_tracker)
         return base_metrics
 
     def pad_for_ba_model(self, img):
@@ -480,13 +489,12 @@ rows, columns, heights = temp_X.shape[1:4]
 channel = 2
 conditions = 9
 ba_model = None
-print("[INFO] Loading fixed brain-age regressor")
-ba_model = build_brain_age_model()
-try:
+if USE_BIOLOGICAL_LOSS:
+    print("[INFO] Loading fixed brain-age regressor")
+    ba_model = build_brain_age_model()
     loaded_weights = np.load(BRAIN_AGE_WEIGHTS_PATH, allow_pickle=True)
     ba_model.set_weights(list(loaded_weights))
-except Exception:
-    raise
+    ba_model.trainable = False
 encoder, decoder, G = build_generator(rows, columns, heights, channel, n_latent, conditions)
 D = build_discriminator(rows, columns, heights, channel)
 cvae_gan = CVAE_GAN_Advanced(generator=G, discriminator=D, ba_model=ba_model)
@@ -528,8 +536,9 @@ class SaveSubModels(Callback):
                 "log_var_delta": K.get_value(self.model.log_var_delta),
                 "log_var_grmse": K.get_value(self.model.log_var_grmse),
                 "log_var_rrmse": K.get_value(self.model.log_var_rrmse),
-                "log_var_bio": K.get_value(self.model.log_var_bio),
             }
+            if self.model.ba_model is not None:
+                weights_dict["log_var_bio"] = K.get_value(self.model.log_var_bio)
             weights_dict_actual = {k: np.exp(-v) for k, v in weights_dict.items()}
             weight_filename = (
                 f"UncertaintyWeights_{str(global_epoch).zfill(3)}_split{self.split_num}_epoch{epoch:03d}.npy"

@@ -1,5 +1,5 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
@@ -63,7 +63,7 @@ def summarize_boot(frame,models,names,vals,kind,family,primary=None):
     for i,m in enumerate(models):
         for j,name in enumerate(names):
             lo,hi,sd,n=interval(vals[1:,i,j]); rows.append(dict(analysis=family,weight=kind,model=m,metric=name,estimate=vals[0,i,j],CI_low=lo,CI_high=hi,bootstrap_SD=sd,valid_bootstrap=n,n_pairs=len(frame),n_participants=frame.Group.nunique()))
-    primary=list(primary or models)
+    primary=list(models if primary is None else primary)
     for m0,m1 in itertools.combinations(primary,2):
         i,j=models.index(m0),models.index(m1)
         for k,name in enumerate(names):
@@ -144,6 +144,7 @@ def morph_boot(d,models,B,kind,name,rolling=False):
 
 def write_comparisons(rows,diffs,out,prefix,rolling=False):
     a=pd.DataFrame(rows); b=pd.DataFrame(diffs)
+    if b.empty: b=pd.DataFrame(columns=['analysis','weight','reference','model','metric','difference','CI_low','CI_high','bootstrap_SD','p','valid_bootstrap','n_pairs','n_participants','q'])
     if not b.empty:
         group=['weight','metric','reference','model'] if rolling else ['analysis','weight','metric']
         b['q']=b.groupby(group,dropna=False).p.transform(safe_q)
@@ -348,7 +349,7 @@ def main():
         if 'Oracle' in cl and 'M0' in cl:
             z=pd.DataFrame(rows);z=z[(z.analysis=='all_pairs') & (z.weight=='pair')].pivot(index='metric',columns='model',values='estimate'); den=z['Oracle']-z['M0']; rel=z.subtract(z['M0'],axis=0).divide(den.replace(0,np.nan),axis=0);rel.to_csv(out/'relative_oracle_gain.csv')
         curves(d,cl,out,'pair'); curves(d,cl,out,'participant'); confusion(d,cl,out)
-        if not a.skip_rolling: rolling(d,[m for m in cl if m in ['M1','M2','M3']],out,a.bootstrap,True)
+        if not a.skip_rolling and any(m in ('M1','M2','M3') for m in cl): rolling(d,[m for m in cl if m in ['M1','M2','M3']],out,a.bootstrap,True)
     if im:
         model=[m for m in im if m in (['M1','M2','M2FT'] if 'M2FT' in im else ['M1','M2','M3'])]
         if model:
