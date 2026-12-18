@@ -68,3 +68,6 @@
 !/collect_checkpoints.py
 !/checkpoint_layout.example.json
 !/check_checkpoint_models.py
+!/plot_utils.py
+!/PLOTTING.md
+!/EXAMPLE_DATA.md

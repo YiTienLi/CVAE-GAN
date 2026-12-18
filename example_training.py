@@ -1,5 +1,5 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
@@ -21,8 +21,9 @@ def make_manifest(example,out):
     summary=pairs.groupby('Group').target.max();assignment={}
     for outcome in (0,1):
         groups=sorted(summary[summary==outcome].index)
-        if len(groups)!=2:raise ValueError('Expected two participants for each outcome in the example')
-        assignment[groups[0]]='Training';assignment[groups[1]]='Validating'
+        if len(groups)<2:raise ValueError('At least two participants per outcome are required')
+        for i,group in enumerate(groups):
+            assignment[group]='Training' if i%2==0 else 'Validating'
     pairs['Partition']=pairs.Group.map(assignment);pairs['Split_Index']=0
     for part in ('Training','Validating'):
         if pairs.loc[pairs.Partition==part,'target'].nunique()!=2:raise ValueError('Both classes required in each example partition')
