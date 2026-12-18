@@ -1,13 +1,21 @@
 # Synthetic time-conditioned future brain morphometry improves prediction of cognitive progression
 
-## Workflow and installation
-
 <p align="center">
   <img src="framework.png" width="900" alt="Model architecture">
 </p>
 <p align="center">
   <b>Figure 1.</b> Overview of the proposed framework.
 </p>
+
+<p align="center">
+  <img src="framework_latent.png" width="900" alt="Model architecture">
+</p>
+<p align="center">
+  <b>Figure 2.</b> Latent optimization of the pretrained CVAE–GAN.
+</p>
+
+
+## Workflow and installation
 
 | Stage | Environment | Entry point | Output |
 |---|---|---|---|
