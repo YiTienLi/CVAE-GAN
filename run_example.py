@@ -16,7 +16,7 @@ def run(name,*args):
 
 
 def report(source,out,B):
-    from study_statistics import joined_cases
+    from study_statistics import joined_cases, COLORS
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -31,27 +31,69 @@ def report(source,out,B):
     metrics=['GM_RMSE','CSF_RMSE','GM_MAE','CSF_MAE']
     if image:
         pd.DataFrame([dict(model=m,**{k:float(d[m+'_'+k].mean()) for k in metrics}) for m in image]).to_csv(out/'example_morphometry_summary.csv',index=False)
-    fig,axs=plt.subplots(2,2,figsize=(10,7),constrained_layout=True); x=np.arange(len(d)); width=.8/max(1,len(clinical))
+    fig,axs=plt.subplots(2,2,figsize=(10,8),constrained_layout=True); x=np.arange(len(d)); width=.8/max(1,len(clinical))
     for j,m in enumerate(clinical):
-        axs[0,0].bar(x+(j-(len(clinical)-1)/2)*width,d[m+'_probability'],width,label=m)
-        axs[0,1].bar(x+(j-(len(clinical)-1)/2)*width,(d[m+'_probability']-d.target)**2,width,label=m)
-    axs[0,0].scatter(x,d.target,marker='_',c='black',s=140,label='Observed outcome');axs[0,0].set_ylabel('Progression probability');axs[0,1].set_ylabel('Squared probability error')
+        axs[0,0].bar(x+(j-(len(clinical)-1)/2)*width,d[m+'_probability'],width,label=m,color=COLORS[m])
+        axs[0,1].bar(x+(j-(len(clinical)-1)/2)*width,(d[m+'_probability']-d.target)**2,width,label=m,color=COLORS[m])
+    axs[0,0].set_ylim(-.03,1.05);axs[0,0].scatter(x,d.target,marker='_',c='black',s=140,label='Observed outcome');axs[0,0].set_ylabel('Progression probability');axs[0,1].set_ylabel('Squared probability error')
+    image_width=.8/max(1,len(image))
     for ax,k in zip(axs[1],metrics[:2]):
-        for j,m in enumerate(image):ax.bar(x+(j-(len(image)-1)/2)*.24,d[m+'_'+k],.24,label=m)
+        for j,m in enumerate(image):ax.bar(x+(j-(len(image)-1)/2)*image_width,d[m+'_'+k],image_width,label='Observed latent reference' if m=='ObservedReference' else m,color=COLORS.get(m,'#777777'))
         ax.set_ylabel(k.replace('_',' '))
     for ax in axs.ravel():
         ax.set_xticks(x);ax.set_xticklabels(d.case,rotation=30,ha='right')
-        if ax.get_legend_handles_labels()[0]: ax.legend(fontsize=8)
+        if ax.get_legend_handles_labels()[0]: ax.legend(fontsize=7,loc='lower center',bbox_to_anchor=(.5,1.02),ncol=3,frameon=False)
     fig.savefig(out/'example_predictions.png',dpi=200);plt.close(fig)
     run('study_statistics.py',source,out/'statistics','--bootstrap',B,'--skip-rolling','--skip-variability')
     run('export_tables.py',out/'statistics',out/'example_statistics.xlsx')
     (out/'summary.json').write_text(json.dumps(dict(participants=int(d.Group.nunique()),pairs=len(d),progressive_pairs=int(d.target.sum()),bootstrap=B),indent=2)+'\n')
 
 
+
+def observed_panels(work,qc,write_nifti=True):
+    import nibabel as nib
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from plot_utils import axial_slice
+    pairs=pd.read_csv(work/'pairs.csv'); qc.mkdir(parents=True,exist_ok=False)
+    for r in pairs.itertuples(index=False):
+        fig,axs=plt.subplots(2,3,figsize=(9,5),constrained_layout=True)
+        for i,t in enumerate(('GM','CSF')):
+            maps=[];aff=None
+            for side in ('X','Y'):
+                folder=work/getattr(r,side);paths=list(folder.glob('vbm_'+t+'.nii*'));img=nib.load(str(paths[0]));v=img.get_fdata(dtype=np.float32)/(getattr(r,'ICV_'+side)/1494388.967);maps.append(v);aff=img.affine
+            for j,(v,label) in enumerate(zip([*maps,maps[1]-maps[0]],['Baseline','Follow-up','Change'])):
+                if write_nifti: nib.save(nib.Nifti1Image(v,aff),str(qc/(r.case+'_'+t+'_'+label.lower()+'.nii.gz')))
+                ax=axs[i,j];im=axial_slice(v,aff)
+                if j==2:
+                    mx=max(float(np.max(abs(im))),1e-6);ax.imshow(im,origin='lower',cmap='RdBu_r',vmin=-mx,vmax=mx)
+                else:ax.imshow(im,origin='lower',cmap='gray')
+                ax.set_title(t+' '+label);ax.axis('off')
+        fig.savefig(qc/(r.case+'.png'),dpi=150);plt.close(fig)
+
+
+def replot(prior,out,B):
+    source=prior / "evaluation"
+    work=prior / "input"
+    pairs=pd.read_csv(work / "pairs.csv")
+    cases=pd.read_csv(source / "cases.csv")
+    if set(pairs.case)!=set(cases.case): raise ValueError("Evaluation case identifiers differ from example pairs")
+    out.mkdir(parents=True,exist_ok=False)
+    observed_panels(work,out / "observed",write_nifti=False)
+    if any((source / "maps").glob("*/M[123]*.npz")):
+        run("study_spatial.py",source,out / "spatial","--examples",len(pairs),"--individual-only","--figures-only")
+    report(source,out / "results",B)
+    (out / "execution.json").write_text(json.dumps(dict(mode="replot",prediction_source="existing evaluation CSV and maps",model_training=False,model_inference=False,bootstrap=B,repository_commit=os.environ.get("GITHUB_SHA")),indent=2)+"\n")
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--example',type=Path,default=ROOT/'example');p.add_argument('--out',type=Path,required=True);p.add_argument('--mode',choices=['reference','inference','prepare','tables'],default='reference');p.add_argument('--weights-root',type=Path);p.add_argument('--checkpoints',type=Path);p.add_argument('--models',nargs='+',choices=['M0','M1','M2','M3','Oracle']);p.add_argument('--samples',type=int);p.add_argument('--allow-sampling-override',action='store_true');p.add_argument('--bootstrap',type=int,default=5000);p.add_argument('--confirm-local-authorized-use',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--example',type=Path,default=ROOT/'example');p.add_argument('--out',type=Path,required=True);p.add_argument('--mode',choices=['reference','inference','prepare','tables','replot'],default='reference');p.add_argument('--inference-dir',type=Path,help='Existing inference output for replot mode');p.add_argument('--weights-root',type=Path);p.add_argument('--checkpoints',type=Path);p.add_argument('--models',nargs='+',choices=['M0','M1','M2','M3','Oracle']);p.add_argument('--samples',type=int);p.add_argument('--allow-sampling-override',action='store_true');p.add_argument('--bootstrap',type=int,default=5000);p.add_argument('--confirm-local-authorized-use',action='store_true');a=p.parse_args()
     ex=a.example.resolve();out=a.out.resolve()
     if out.exists():p.error('Use a new output directory')
+    if a.mode=='replot':
+        if not a.inference_dir: p.error('--mode replot requires --inference-dir')
+        replot(a.inference_dir.resolve(),out,a.bootstrap)
+        return
     if a.mode=='tables':
         report(ex/'reference',out,a.bootstrap)
         (out/'execution.json').write_text(json.dumps({'mode':'tables','prediction_source':'reference CSV','model_training':False,'model_inference':False,'bootstrap':a.bootstrap,'repository_commit':os.environ.get('GITHUB_SHA')},indent=2)+'\n')
@@ -67,25 +109,8 @@ def main():
             shutil.copyfile(matches[0],dst/matches[0].name)
     run('build_pairs.py',work/'visits.csv',work/'pairs.csv','--plan',work/'pair_plan.csv')
     run('prepare.py',work/'pairs.csv',out/'arrays')
-    # Export observed anatomy in the model grid and a visual QC panel.
-    import nibabel as nib
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    pairs=pd.read_csv(work/'pairs.csv'); qc=out/'observed';qc.mkdir();
-    for r in pairs.itertuples(index=False):
-        fig,axs=plt.subplots(2,3,figsize=(9,5),constrained_layout=True)
-        for i,t in enumerate(('GM','CSF')):
-            maps=[];aff=None
-            for side in ('X','Y'):
-                folder=work/getattr(r,side);paths=list(folder.glob('vbm_'+t+'.nii*'));img=nib.load(str(paths[0]));v=img.get_fdata(dtype=np.float32)/(getattr(r,'ICV_'+side)/1494388.967);maps.append(v);aff=img.affine
-            for j,(v,label) in enumerate(zip([*maps,maps[1]-maps[0]],['Baseline','Follow-up','Change'])):
-                nib.save(nib.Nifti1Image(v,aff),str(qc/(r.case+'_'+t+'_'+label.lower()+'.nii.gz')));ax=axs[i,j];im=v[:,:,v.shape[2]//2].T
-                if j==2:
-                    mx=max(float(np.max(abs(im))),1e-6);ax.imshow(im,origin='lower',cmap='RdBu_r',vmin=-mx,vmax=mx)
-                else:ax.imshow(im,origin='lower',cmap='gray')
-                ax.set_title(t+' '+label);ax.axis('off')
-        fig.savefig(qc/(r.case+'.png'),dpi=150);plt.close(fig)
+    observed_panels(work,out/'observed')
+    pairs=pd.read_csv(work/'pairs.csv')
     if a.mode=='prepare':
         (out/'execution.json').write_text(json.dumps({'mode':'prepare','model_training':False,'model_inference':False,'repository_commit':os.environ.get('GITHUB_SHA')},indent=2)+'\n')
         return

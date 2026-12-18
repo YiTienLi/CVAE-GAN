@@ -18,6 +18,7 @@ import statsmodels.api as sm
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from plot_utils import square_axes
 
 METRICS=['AUPRC','AUROC','pAUROC80','Brier','balanced_accuracy','F1','sensitivity','specificity','accuracy','precision']
 TISSUES=['GM','CSF']; PHASE1=['RMSE','MAE','PCC','PSNR']
@@ -194,10 +195,13 @@ def curves(d,models,out,kind):
     axs[0,0].axhline(prevalence,ls='--',c='gray'); axs[0,1].axvspan(0,.2,color='gray',alpha=.12); axs[0,1].plot([0,1],[0,1],'--',c='gray'); axs[1,0].plot([0,1],[0,1],'--',c='gray')
     all_nb=prevalence-(1-prevalence)*thresholds/(1-thresholds); axs[1,1].plot(thresholds,all_nb,'--',label='Treat all',c='gray'); axs[1,1].axhline(0,ls=':',c='black',label='Treat none')
     for name,seq in [('Treat all',all_nb),('Treat none',np.zeros(len(thresholds)))]: rows.extend(dict(model=name,curve='Decision',x=x,y=v) for x,v in zip(thresholds,seq))
-    for ax,x,y0 in zip(axs.flat,['Recall','False-positive rate','Mean predicted probability','Threshold probability'],['Precision','True-positive rate','Observed event rate','Net benefit']): ax.set(xlabel=x,ylabel=y0); ax.set_box_aspect(1); ax.legend(fontsize=7,loc='best')
+    for ax,x,y0 in zip(axs.flat,['Recall','False-positive rate','Mean predicted probability','Threshold probability'],['Precision','True-positive rate','Observed event rate','Net benefit']): ax.set(xlabel=x,ylabel=y0); square_axes(ax); ax.legend(fontsize=7,loc='best')
     fig.savefig(out/f'curves_{kind}.png',dpi=200); plt.close(fig); pd.DataFrame(rows).to_csv(out/f'curves_{kind}.csv',index=False)
     tab=pd.DataFrame(rows)
-    from scipy.integrate import trapezoid
+    try:
+        from scipy.integrate import trapezoid
+    except ImportError:
+        from scipy.integrate import trapz as trapezoid
     dca=tab[(tab.curve=='Decision') & tab.x.between(.10,.50)]
     pd.DataFrame([dict(model=m,mean_net_benefit=trapezoid(q.y,q.x)/.4) for m,q in dca.groupby('model',sort=False)]).to_csv(out/f'mean_net_benefit_{kind}.csv',index=False)
     return tab
@@ -218,7 +222,7 @@ def confusion(d,models,out):
         for j,m in enumerate(models):
             ax=axs[i,j]; mat=confusion_matrix(q.target,q[m+'_prediction'],labels=[0,1],sample_weight=w) if len(q) else np.zeros((2,2)); sums=mat.sum(axis=1,keepdims=True); pc=np.divide(mat,sums,out=np.zeros_like(mat,dtype=float),where=sums>0); ax.imshow(pc,vmin=0,vmax=1,cmap='Blues')
             for r,c in itertools.product(range(2),repeat=2): ax.text(c,r,f'{mat[r,c]:.0f}\n{pc[r,c]:.1%}',ha='center',va='center',color='white' if pc[r,c]>.55 else 'black'); rows.append(dict(analysis=name,model=m,observed=r,predicted=c,count=mat[r,c],row_fraction=pc[r,c]))
-            ax.set_title(m+'\n'+name.replace('_',' '),fontsize=8); ax.set_xticks([0,1],['Non-prog.','Prog.'],fontsize=7); ax.set_yticks([0,1],['Non-prog.','Prog.'],fontsize=7)
+            ax.set_title(m+'\n'+name.replace('_',' '),fontsize=8); ax.set_xticks([0,1]); ax.set_xticklabels(['Non-prog.','Prog.'],fontsize=7); ax.set_yticks([0,1]); ax.set_yticklabels(['Non-prog.','Prog.'],fontsize=7)
     fig.savefig(out/'confusion_matrices.png',dpi=200); plt.close(fig); pd.DataFrame(rows).to_csv(out/'confusion_matrices.csv',index=False)
 
 
@@ -240,7 +244,7 @@ def rolling(d,models,out,B,clinical):
             for z in b[(b.metric==key)&(b.q<.05)].itertuples():
                 mark=marks.get((z.reference,z.model),'*'); n=3 if z.q<.001 else 2 if z.q<.01 else 1; sub=a[(a.metric==key)&(a.model==z.model)&(a.analysis==z.analysis)];
                 if len(sub): ax.annotate(mark*n,(float(z.analysis),sub.estimate.iloc[0]),xytext=(0,5),textcoords='offset points',fontsize=7,color=COLORS.get(z.model))
-        ax.set(xlabel='Follow-up interval (years)',ylabel=key,xlim=(0,7)); ax.set_box_aspect(1); ax.legend(fontsize=8)
+        ax.set(xlabel='Follow-up interval (years)',ylabel=key,xlim=(0,7)); square_axes(ax); ax.legend(fontsize=8)
     fig.savefig(out/(name+'.png'),dpi=200); plt.close(fig)
 
 

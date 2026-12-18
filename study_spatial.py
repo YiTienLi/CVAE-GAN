@@ -1,5 +1,5 @@
 # Author: Yi-Tien Li
-# Revised: 2026-12-17
+# Revised: 2026-12-18
 # https://hub.tmu.edu.tw/en/persons/yi-tien-li/
 # Copyright (c) 2026. All rights reserved. See RIGHTS.md for applicable rights and terms.
 
@@ -14,6 +14,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from study_eval import fidelity
+from plot_utils import axial_slice
 
 
 def bh(p):
@@ -43,16 +44,35 @@ def save_maps(out,prefix,a,aff):
     for i,t in enumerate(('GM','CSF')): nib.save(nib.Nifti1Image(a[...,i].astype(np.float32),aff),out/f'{prefix}_{t}.nii.gz')
 
 
-def panel(arrays,labels,out,kind):
-    tissues=['GM','CSF']; fig,axs=plt.subplots(2,len(arrays),figsize=(2.5*len(arrays),5),squeeze=False,constrained_layout=True)
-    for i,t in enumerate(tissues):
-        for j,(a,label) in enumerate(zip(arrays,labels)):
-            ax=axs[i,j]; z=a[...,i]; img=z[:,:,z.shape[2]//2].T; vmax=max(float(np.nanpercentile(abs(z),99)),1e-8) if kind!='contrast' else max(max(float(np.nanpercentile(abs(v[...,i]),99)) for v in arrays),1e-8); signed='delta' in label.lower() or kind=='contrast'; im=ax.imshow(img,origin='lower',cmap='RdBu_r' if signed else 'gray',vmin=-vmax if signed else 0,vmax=vmax);ax.set_title(f'{t} | {label}',fontsize=8);ax.axis('off'); fig.colorbar(im,ax=ax,fraction=.046)
-    fig.savefig(out,dpi=200);plt.close(fig)
-
+def panel(arrays, labels, out, kind, aff):
+    tissues = ['GM', 'CSF']
+    fig, axs = plt.subplots(2, len(arrays), figsize=(2.65 * len(arrays), 5.6), squeeze=False, constrained_layout=True)
+    def quantity(label):
+        if kind == 'contrast' or 'delta' in label.lower():
+            return 'delta'
+        if 'sd' in label.lower():
+            return 'sd'
+        if 'error' in label.lower() or kind == 'error':
+            return 'error'
+        return 'anatomy'
+    quantities = [quantity(label) for label in labels]
+    for i, tissue in enumerate(tissues):
+        limits = {key: max(max(float(np.nanpercentile(np.abs(a[..., i]), 99)) for a, q in zip(arrays, quantities) if q == key), 1e-8) for key in set(quantities)}
+        for j, (a, label, key) in enumerate(zip(arrays, labels, quantities)):
+            ax = axs[i, j]
+            img = axial_slice(a[..., i], aff)
+            vmax = limits[key]
+            signed = key == 'delta'
+            im = ax.imshow(img, origin='lower', cmap='RdBu_r' if signed else 'gray', vmin=-vmax if signed else 0, vmax=vmax)
+            ax.set_title(f'{tissue} | {label}', fontsize=8)
+            ax.axis('off')
+            fig.colorbar(im, ax=ax, fraction=.046, shrink=.70, pad=.04)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('results',type=Path);p.add_argument('output',type=Path);p.add_argument('--affine',type=Path,help='Actual cropped affine as 4x4 NPY (required if absent from inference output)');p.add_argument('--examples',type=int,default=2);p.add_argument('--voxel-tests',action='store_true');p.add_argument('--individual-only',action='store_true',help='Export individual maps only; use for curated examples');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('results',type=Path);p.add_argument('output',type=Path);p.add_argument('--affine',type=Path,help='Actual cropped affine as 4x4 NPY (required if absent from inference output)');p.add_argument('--examples',type=int,default=2);p.add_argument('--voxel-tests',action='store_true');p.add_argument('--individual-only',action='store_true',help='Export individual maps only; use for curated examples');p.add_argument('--figures-only',action='store_true',help='Redraw individual figures without exporting NIfTI files');a=p.parse_args()
+    if a.figures_only and not a.individual_only: p.error('--figures-only requires --individual-only')
     d=pd.read_csv(a.results/'cases.csv'); out=a.output;out.mkdir(parents=True,exist_ok=False);aff=np.load(a.affine or a.results/'cropped_affine.npy'); assert aff.shape==(4,4) and abs(np.linalg.det(aff[:3,:3]))>0
     root=a.results/'maps'; mods=[m for m in ('M1','M2','M3','M2FT','M3FT') if (root/d.case.iloc[0]/f'{m}.npz').is_file()]; names=['observed']+mods
     if not mods: raise ValueError('Missing --maps inference outputs')
@@ -60,14 +80,16 @@ def main():
     for case in d.sort_values('case').groupby('target').head(a.examples).case:
         dest=out/'individual'/case;dest.mkdir(parents=True); b=root/case
         with np.load(b/'observed.npz') as z: obs={k:z[k] for k in z.files}
-        for k,v in obs.items(): save_maps(dest,k,v,aff)
+        if not a.figures_only:
+            for k,v in obs.items(): save_maps(dest,k,v,aff)
         vals=[obs['followup'],obs['delta']];labels=['Observed follow-up','Observed delta'];err=[];el=[]
         for m in mods:
             with np.load(b/f'{m}.npz') as z:
-                for k in z.files: save_maps(dest,m+'_'+k,z[k],aff)
+                if not a.figures_only:
+                    for k in z.files: save_maps(dest,m+'_'+k,z[k],aff)
                 vals.append(z['delta']);labels.append(m+' delta');err.append(z['absolute_error']);el.append(m+' error')
                 if 'sd' in z: vals.append(z['sd']);labels.append(m+' SD')
-        panel(vals,labels,dest/'longitudinal_maps.png','individual');panel(err,el,dest/'absolute_error.png','error')
+        panel(vals,labels,dest/'longitudinal_maps.png','individual',aff);panel(err,el,dest/'absolute_error.png','error',aff)
     # For every model, participant means are calculated separately in each outcome group.
     # Disk-backed arrays avoid holding the entire cohort's individual maps in RAM.
     if a.individual_only or d.target.nunique()!=2: return
@@ -100,7 +122,7 @@ def main():
             if m!='observed':
                 for i,t in enumerate(('GM','CSF')): records.append(dict(model=m,tissue=t,**fidelity(delta[...,i],contrasts['observed'][...,i])))
             del grp
-    panel(list(contrasts.values()),list(contrasts),out/'group_contrasts.png','contrast');pd.DataFrame(records).to_csv(out/'group_contrast_fidelity.csv',index=False)
+    panel(list(contrasts.values()),list(contrasts),out/'group_contrasts.png','contrast',aff);pd.DataFrame(records).to_csv(out/'group_contrast_fidelity.csv',index=False)
     # Cohort-average sampling SD and reconstruction error (spatial mean maps).
     for m in [v for v in mods if v in ('M3','M3FT')]:
         accum={k:np.zeros((128,96,112,2),dtype=np.float64) for k in ('sd','absolute_error')}
@@ -108,6 +130,6 @@ def main():
             with np.load(root/case/f'{m}.npz') as z:
                 for k in accum: accum[k]+=z[k]
         for k,v in accum.items(): save_maps(out,m+'_mean_'+k,v/len(d),aff)
-        panel([v/len(d) for v in accum.values()],list(accum),out/f'{m}_SD_error.png','error')
+        panel([v/len(d) for v in accum.values()],list(accum),out/f'{m}_SD_error.png','error',aff)
     print('Spatial maps and figures:',out)
 if __name__=='__main__':main()
